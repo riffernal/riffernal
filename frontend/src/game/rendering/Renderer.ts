@@ -1264,17 +1264,27 @@ export class Renderer {
     const offset = index * 5 * scale;
     const horizontalDir = stemDir < 0 ? 1 : -1;
     const flagDir = -stemDir;
+    const startY = y + offset * flagDir;
     ctx.beginPath();
-    ctx.moveTo(x, y + offset * flagDir);
+    ctx.moveTo(x, startY);
     ctx.bezierCurveTo(
-      x + 5 * scale * horizontalDir,
-      y + (offset + scale) * flagDir,
-      x + 9 * scale * horizontalDir,
-      y + (offset + 5 * scale) * flagDir,
+      x + 6 * scale * horizontalDir,
+      startY + scale * flagDir,
+      x + 10 * scale * horizontalDir,
+      startY + 6 * scale * flagDir,
       x + 3 * scale * horizontalDir,
-      y + (offset + 10 * scale) * flagDir,
+      startY + 12 * scale * flagDir,
     );
-    ctx.stroke();
+    ctx.bezierCurveTo(
+      x + 7 * scale * horizontalDir,
+      startY + 7 * scale * flagDir,
+      x + 5 * scale * horizontalDir,
+      startY + 4 * scale * flagDir,
+      x,
+      startY + 3 * scale * flagDir,
+    );
+    ctx.closePath();
+    ctx.fill();
   }
 
   private _drawSheetNote(note: SongNote, staffTop: number, L: SheetLayout): void {

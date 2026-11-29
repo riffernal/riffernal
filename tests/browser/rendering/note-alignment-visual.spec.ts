@@ -337,17 +337,24 @@ test('down-stem notes draw eighth-note flags on the note side', async ({ page })
     canvas.style.height = '480px';
     document.body.appendChild(canvas);
     const renderer = new Renderer(canvas);
-    const calls = [];
+    const curves = [];
+    let filled = false;
+    let closed = false;
     const ctx = {
-      beginPath: () => {}, moveTo: () => {}, stroke: () => {},
-      bezierCurveTo: (...args) => calls.push(args),
+      beginPath: () => {}, moveTo: () => {},
+      bezierCurveTo: (...args) => curves.push(args),
+      closePath: () => { closed = true; },
+      fill: () => { filled = true; },
     };
     renderer._drawSheetFlag(ctx, 100, 200, 1, 2, 0);
-    return calls[0];
-  })()`)) as number[];
+    return { curves, filled, closed };
+  })()`)) as { curves: number[][]; filled: boolean; closed: boolean };
 
-  expect(result[0]).toBeLessThan(100);
-  expect(result[2]).toBeLessThan(100);
-  expect(result[1]).toBeLessThan(200);
-  expect(result[5]).toBeLessThan(200);
+  expect(result.curves).toHaveLength(2);
+  expect(result.filled).toBe(true);
+  expect(result.closed).toBe(true);
+  expect(result.curves[0][0]).toBeLessThan(100);
+  expect(result.curves[0][2]).toBeLessThan(100);
+  expect(result.curves[0][1]).toBeLessThan(200);
+  expect(result.curves[0][5]).toBeLessThan(200);
 });
