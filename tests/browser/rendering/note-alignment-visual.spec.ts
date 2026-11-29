@@ -326,3 +326,28 @@ test('staff pitch positions follow standard treble and bass reference lines', as
   expect(positions[1].y).toBeLessThan(positions[2].y);
   expect(positions[2].y).toBeLessThan(positions[3].y);
 });
+
+test('down-stem notes draw eighth-note flags on the note side', async ({ page }) => {
+  await page.goto('/');
+
+  const result = (await page.evaluate(`(async () => {
+    const { Renderer } = await import('/js/game/rendering/Renderer.js');
+    const canvas = document.createElement('canvas');
+    canvas.style.width = '640px';
+    canvas.style.height = '480px';
+    document.body.appendChild(canvas);
+    const renderer = new Renderer(canvas);
+    const calls = [];
+    const ctx = {
+      beginPath: () => {}, moveTo: () => {}, stroke: () => {},
+      bezierCurveTo: (...args) => calls.push(args),
+    };
+    renderer._drawSheetFlag(ctx, 100, 200, 1, 2, 0);
+    return calls[0];
+  })()`)) as number[];
+
+  expect(result[0]).toBeLessThan(100);
+  expect(result[2]).toBeLessThan(100);
+  expect(result[1]).toBeLessThan(200);
+  expect(result[5]).toBeLessThan(200);
+});

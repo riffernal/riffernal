@@ -1262,15 +1262,17 @@ export class Renderer {
     index: number,
   ): void {
     const offset = index * 5 * scale;
+    const horizontalDir = stemDir < 0 ? 1 : -1;
+    const flagDir = -stemDir;
     ctx.beginPath();
-    ctx.moveTo(x, y + offset * stemDir);
+    ctx.moveTo(x, y + offset * flagDir);
     ctx.bezierCurveTo(
-      x + 5 * scale,
-      y + (offset + 1 * scale) * stemDir,
-      x + 9 * scale,
-      y + (offset + 5 * scale) * stemDir,
-      x + 3 * scale,
-      y + (offset + 10 * scale) * stemDir,
+      x + 5 * scale * horizontalDir,
+      y + (offset + scale) * flagDir,
+      x + 9 * scale * horizontalDir,
+      y + (offset + 5 * scale) * flagDir,
+      x + 3 * scale * horizontalDir,
+      y + (offset + 10 * scale) * flagDir,
     );
     ctx.stroke();
   }
