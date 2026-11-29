@@ -303,6 +303,7 @@ test('staff pitch positions follow standard treble and bass reference lines', as
           { time: 0.14, key: 'F4', duration: 0.14 },
           { time: 0.28, key: 'E4', duration: 0.14 },
           { time: 0.42, key: 'D4', duration: 0.14 },
+          { time: 0.42, key: 'C4', duration: 0.14 },
           { time: 0.42, key: 'G2', duration: 0.14 },
         ],
         'Pitch Position Test',
@@ -310,21 +311,77 @@ test('staff pitch positions follow standard treble and bass reference lines', as
     )};
     const notes = new NoteManager();
     notes.loadSong(song);
-    notes.notes[notes.notes.length - 1].hand = HandSide.Left;
-    notes.trebleNotes = notes.notes.slice(0, 4);
-    notes.bassNotes = [notes.notes[4]];
+    const bassIndex = notes.notes.findIndex((note) => note.key === 'G2');
+    notes.notes[bassIndex].hand = HandSide.Left;
+    notes.trebleNotes = notes.notes.filter((note) => note.hand !== HandSide.Left);
+    notes.bassNotes = [notes.notes[bassIndex]];
     renderer.drawSheetMusic(notes.trebleNotes, notes.bassNotes, 0, notes.getSongDuration());
-    return notes.notes.map((note) => ({
-      key: note.key,
-      time: note.time,
-      y: renderer.notePixelPosition(note).y,
-    }));
-  })()`)) as Array<{ key: string; time: number; y: number }>;
+    return {
+      notes: notes.notes.map((note) => ({
+        key: note.key,
+        time: note.time,
+        y: renderer.notePixelPosition(note).y,
+      })),
+      trebleBottom: renderer.sheetTrebleBottom,
+      bassBottom: renderer.sheetBassBottom,
+      staffSpacing: (renderer.sheetTrebleBottom - renderer.sheetTrebleTop) / 4,
+    };
+  })()`)) as {
+    notes: Array<{ key: string; time: number; y: number }>;
+    trebleBottom: number;
+    bassBottom: number;
+    staffSpacing: number;
+  };
 
-  expect(positions.map(({ key }) => key)).toEqual(['A4', 'F4', 'E4', 'D4', 'G2']);
-  expect(positions[0].y).toBeLessThan(positions[1].y);
-  expect(positions[1].y).toBeLessThan(positions[2].y);
-  expect(positions[2].y).toBeLessThan(positions[3].y);
+  expect(positions.notes.map(({ key }) => key)).toEqual(['A4', 'F4', 'E4', 'D4', 'C4', 'G2']);
+  expect(positions.notes[0].y).toBeLessThan(positions.notes[1].y);
+  expect(positions.notes[1].y).toBeLessThan(positions.notes[2].y);
+  expect(positions.notes[2].y).toBeLessThan(positions.notes[3].y);
+  expect(positions.notes[2].y).toBe(positions.trebleBottom);
+  expect(positions.notes[4].y).toBe(positions.trebleBottom + positions.staffSpacing);
+  expect(positions.notes[5].y).toBe(positions.bassBottom);
+});
+
+test('sharps preserve the natural note staff position', async ({ page }) => {
+  await page.goto('/');
+
+  const result = (await page.evaluate(`(async () => {
+    const { Renderer, TREBLE_STAFF_POSITIONS } = await import('/js/game/rendering/Renderer.js');
+    const { NoteManager } = await import('/js/game/NoteManager.js');
+    const canvas = document.createElement('canvas');
+    canvas.style.width = '${CANVAS_WIDTH}px';
+    canvas.style.height = '${CANVAS_HEIGHT}px';
+    document.body.appendChild(canvas);
+    const renderer = new Renderer(canvas);
+    const song = ${JSON.stringify(makeSong([
+      { time: 0.5, key: 'C#5', duration: 0.25 },
+      { time: 0.5, key: 'D5', duration: 0.25 },
+      { time: 0.5, key: 'D#5', duration: 0.25 },
+    ], 'Sharp Position Test'))};
+    const notes = new NoteManager();
+    notes.loadSong(song);
+    renderer.setStandardNotation(true);
+    renderer.drawSheetMusic(notes.trebleNotes, notes.bassNotes, 0.5, notes.getSongDuration());
+    return {
+      positions: TREBLE_STAFF_POSITIONS,
+      notes: notes.trebleNotes.map((note) => ({
+        key: note.key,
+        y: renderer.notePixelPosition(note).y,
+      })),
+      halfStep: (renderer.sheetTrebleBottom - renderer.sheetTrebleTop) / 8,
+    };
+  })()`)) as {
+    positions: Record<string, number>;
+    notes: Array<{ key: string; y: number }>;
+    halfStep: number;
+  };
+
+  const cSharp = result.notes.find((note) => note.key === 'C#5')!;
+  const d = result.notes.find((note) => note.key === 'D5')!;
+  const dSharp = result.notes.find((note) => note.key === 'D#5')!;
+  expect(result.positions['D#5']).toBe(result.positions.D5);
+  expect(dSharp.y).toBe(d.y);
+  expect(cSharp.y - dSharp.y).toBe(result.halfStep);
 });
 
 test('down-stem notes draw eighth-note flags on the note side', async ({ page }) => {
@@ -357,4 +414,6 @@ test('down-stem notes draw eighth-note flags on the note side', async ({ page })
   expect(result.curves[0][2]).toBeLessThan(100);
   expect(result.curves[0][1]).toBeLessThan(200);
   expect(result.curves[0][5]).toBeLessThan(200);
+  expect(result.curves[0][4]).toBeGreaterThan(result.curves[0][2]);
+  expect(result.curves[1][1]).toBeLessThan(result.curves[1][5]);
 });

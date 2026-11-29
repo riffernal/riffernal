@@ -224,10 +224,11 @@ function pixelBox(
   pixelRect(ctx, x, y, w, h, snapUnit);
 }
 
-const SHEET_NOTE_POSITIONS: Record<string, number> = Object.assign(
-  BASS_STAFF_POSITIONS,
-  TREBLE_STAFF_POSITIONS,
-);
+function sheetNotePosition(note: Pick<SongNote, 'key' | 'hand'>): number | undefined {
+  return note.hand === HandSide.Left
+    ? BASS_STAFF_POSITIONS[note.key]
+    : TREBLE_STAFF_POSITIONS[note.key];
+}
 
 const TAIL_HIGHLIGHT_ALPHA = 0.1;
 const HEAD_HIGHLIGHT_ALPHA = 0.28;
@@ -513,12 +514,12 @@ export class Renderer {
     if (note.time < vs || note.time > ve) return null;
 
     const staffLineSpacing = SHEET_STAFF_LINE_SPACING * this._activeSheetScale;
-    const pos = SHEET_NOTE_POSITIONS[note.key];
+    const pos = sheetNotePosition(note);
     if (pos === undefined) return null;
 
     const staffTop = note.hand === HandSide.Left ? this.sheetBassTop : this.sheetTrebleTop;
     const x = barX + ((note.time - vs) / (ve - vs)) * barW;
-      const y = staffTop + (8 - pos) * (staffLineSpacing / 2);
+    const y = staffTop + (8 - pos) * (staffLineSpacing / 2);
 
     return { x, y };
   }
@@ -1268,18 +1269,18 @@ export class Renderer {
     ctx.beginPath();
     ctx.moveTo(x, startY);
     ctx.bezierCurveTo(
-      x + 6 * scale * horizontalDir,
-      startY + scale * flagDir,
       x + 10 * scale * horizontalDir,
-      startY + 6 * scale * flagDir,
+      startY + 1.5 * scale * flagDir,
+      x + 11 * scale * horizontalDir,
+      startY + 8 * scale * flagDir,
       x + 3 * scale * horizontalDir,
       startY + 12 * scale * flagDir,
     );
     ctx.bezierCurveTo(
       x + 7 * scale * horizontalDir,
-      startY + 7 * scale * flagDir,
+      startY + 6 * scale * flagDir,
       x + 5 * scale * horizontalDir,
-      startY + 4 * scale * flagDir,
+      startY + 1.5 * scale * flagDir,
       x,
       startY + 3 * scale * flagDir,
     );
@@ -1290,7 +1291,7 @@ export class Renderer {
   private _drawSheetNote(note: SongNote, staffTop: number, L: SheetLayout): void {
     const c = themeManager.canvas;
     const { ctx, barX, barW, viewStart, viewEnd, staffLineSpacing, scale } = L;
-    const pos = SHEET_NOTE_POSITIONS[note.key];
+    const pos = sheetNotePosition(note);
     if (pos === undefined) return;
     const noteY = staffTop + (8 - pos) * (staffLineSpacing / 2);
 
@@ -1317,10 +1318,20 @@ export class Renderer {
     ctx.restore();
 
     if (note.key.includes('#')) {
-      ctx.font = `${staffLineSpacing * 1.5}px ${themeManager.fonts.mono}`;
-      ctx.textAlign = 'right';
-      ctx.textBaseline = 'middle';
-      ctx.fillText('#', x - r * 1.7, noteY);
+      const sharpX = x - r * 2.6;
+      const sharpHeight = staffLineSpacing * 1.4;
+      const sharpWidth = r * 0.9;
+      ctx.lineWidth = Math.max(1.5, scale * 0.8);
+      ctx.beginPath();
+      ctx.moveTo(sharpX - sharpWidth / 2, noteY - sharpHeight / 2);
+      ctx.lineTo(sharpX - sharpWidth / 2, noteY + sharpHeight / 2);
+      ctx.moveTo(sharpX + sharpWidth / 2, noteY - sharpHeight / 2);
+      ctx.lineTo(sharpX + sharpWidth / 2, noteY + sharpHeight / 2);
+      ctx.moveTo(sharpX - sharpWidth, noteY - sharpHeight * 0.12);
+      ctx.lineTo(sharpX + sharpWidth, noteY - sharpHeight * 0.26);
+      ctx.moveTo(sharpX - sharpWidth, noteY + sharpHeight * 0.26);
+      ctx.lineTo(sharpX + sharpWidth, noteY + sharpHeight * 0.12);
+      ctx.stroke();
     }
 
     if (!duration.whole) {
@@ -1503,11 +1514,11 @@ export class Renderer {
     const { ctx, barX, barW, viewStart, viewEnd, staffLineSpacing } = L;
 
     const notePosition = (n: SongNote): { x: number; y: number } | null => {
-      const pos = SHEET_NOTE_POSITIONS[n.key];
+      const pos = sheetNotePosition(n);
       if (pos === undefined) return null;
       const staffTop = n.hand === HandSide.Left ? this.sheetBassTop : this.sheetTrebleTop;
       const x = barX + ((n.time - viewStart) / (viewEnd - viewStart)) * barW;
-    const y = staffTop + (8 - pos) * (staffLineSpacing / 2);
+      const y = staffTop + (8 - pos) * (staffLineSpacing / 2);
 
       return { x, y };
     };
