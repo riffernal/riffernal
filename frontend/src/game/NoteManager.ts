@@ -110,6 +110,7 @@ export class NoteManager {
   onResolve: ((result: ResolveResult) => void) | null = null;
   onAutoPlayOn: ((note: SongNote) => void) | null = null;
   onAutoPlaySchedule: ((note: SongNote) => void) | null = null;
+  scheduleSelectedNotesAhead = false;
   learningMode = false;
   practiceHand: PracticeHand = PracticeHand.Both;
   private _nextNoteIndex = 0;
@@ -212,15 +213,15 @@ export class NoteManager {
       const chord = this.notes.slice(start, end).sort((a, b) => a.lane - b.lane);
 
       if (chord.length === 2) {
-        const gap = chord[1].lane - chord[0].lane;
-        const lower = chord[0].lane;
-        const upper = chord[1].lane;
-        const C4 = NOTE_TO_LANE.get('C4')!;
-        const E4 = NOTE_TO_LANE.get('E4')!;
+        const lower = chord[0];
+        const upper = chord[1];
+        const gap = upper.lane - lower.lane;
+        const crossesHandSplit =
+          handForKey(lower.key) === HandSide.Left && handForKey(upper.key) === HandSide.Right;
 
-        if (gap >= 12 && upper >= C4 && lower <= E4) {
-          chord[0].hand = HandSide.Left;
-          chord[1].hand = HandSide.Right;
+        if (gap >= 12 && crossesHandSplit) {
+          lower.hand = HandSide.Left;
+          upper.hand = HandSide.Right;
         }
       }
 
@@ -383,19 +384,16 @@ export class NoteManager {
    *  themselves on schedule. Returns true when the note was handled and the
    *  scan should move on. */
   private _resolveAutoPlayNote(note: SongNote, timeDiff: number, currentTime: number): boolean {
-    if (!this._isAutoPlayNote(note) || note.autoPlayed) return false;
-
-    // Hand the voice to the synth slightly before it is due, scheduled on
-    // the audio clock. Learned-mode freeze holds the clock, so ahead-of-time
-    // scheduling must wait until the wait resolves to keep accompaniment in
-    // sync with the player.
     const waitingFrozen =
       this.learningMode && this._learningAnchor !== null && currentTime === this._learningAnchor;
+    const shouldScheduleAhead = this._isAutoPlayNote(note) || this.scheduleSelectedNotesAhead;
 
-    if (!note.audioScheduled && !waitingFrozen && timeDiff <= AUTO_SCHEDULE_AHEAD) {
+    if (shouldScheduleAhead && !note.audioScheduled && !waitingFrozen && timeDiff <= AUTO_SCHEDULE_AHEAD) {
       note.audioScheduled = true;
       if (this.onAutoPlaySchedule) this.onAutoPlaySchedule(note);
     }
+
+    if (!this._isAutoPlayNote(note) || note.autoPlayed) return false;
 
     if (timeDiff > 0) return false;
 

@@ -83,6 +83,12 @@ export class Synth {
     return this._ctx?.currentTime ?? 0;
   }
 
+  scheduleTime(realDelaySeconds: number): number {
+    const audioNow = this.now();
+    const outputLatency = Math.max(0, this._ctx?.outputLatency ?? this._ctx?.baseLatency ?? 0);
+    return audioNow + Math.max(0, realDelaySeconds - outputLatency);
+  }
+
   /** Live voice counts + total noteOn builds (debug HUD diagnostics). */
   get activeVoices(): number {
     return this._activeNotes.size;

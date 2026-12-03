@@ -26,6 +26,8 @@ const HIGHWAY_BELOW_HIT_ZONE = 14;
 const CLEF_WIDTH = 25;
 const SHEET_MARGIN = 8;
 const STAFF_TOP_PADDING = 5;
+// A staff is a set of five horizontal lines used for musical notation.
+// Vertical gap between the treble and bass staffs before scaling.
 const STAFF_GAP = 24;
 const STAFF_BOTTOM_PADDING = 5;
 /** Fraction of CSS resolution canvases render at; the browser upscales
@@ -174,8 +176,29 @@ interface GrindFlash {
 }
 
 const SHEET_STAFF_LINE_SPACING = 10;
-const SHEET_BASE_HEIGHT = 5 + 4 * SHEET_STAFF_LINE_SPACING + STAFF_GAP + 4 * SHEET_STAFF_LINE_SPACING + 5;
+const STAFF_HEIGHT = 4 * SHEET_STAFF_LINE_SPACING;
+const SHEET_BASE_HEIGHT = STAFF_TOP_PADDING + STAFF_HEIGHT + STAFF_GAP + STAFF_HEIGHT + STAFF_BOTTOM_PADDING;
 const SHEET_NOTE_RADIUS = 4.5;
+const WHOLE_NOTE_BEATS = 4;
+const DOTTED_HALF_NOTE_BEATS = 3;
+const HALF_NOTE_BEATS = 2;
+const DOTTED_QUARTER_NOTE_BEATS = 1.5;
+const QUARTER_NOTE_BEATS = 1;
+const DOTTED_EIGHTH_NOTE_BEATS = 0.75;
+const EIGHTH_NOTE_BEATS = 0.5;
+const SIXTEENTH_NOTE_BEATS = 0.25;
+const THIRTY_SECOND_NOTE_BEATS = 0.125;
+const SHEET_NOTE_BEATS = [
+  WHOLE_NOTE_BEATS,
+  DOTTED_HALF_NOTE_BEATS,
+  HALF_NOTE_BEATS,
+  DOTTED_QUARTER_NOTE_BEATS,
+  QUARTER_NOTE_BEATS,
+  DOTTED_EIGHTH_NOTE_BEATS,
+  EIGHTH_NOTE_BEATS,
+  SIXTEENTH_NOTE_BEATS,
+  THIRTY_SECOND_NOTE_BEATS,
+];
 export const SHEET_BEATS_VISIBLE = 18;
 const STANDARD_NOTATION_BEATS_VISIBLE = 8;
 const STANDARD_NOTATION_MAX_SCALE = 3;
@@ -1211,17 +1234,26 @@ export class Renderer {
     whole: boolean;
   } {
     const beats = duration * beatsPerSecond;
-    const values = [4, 3, 2, 1.5, 1, 0.75, 0.5, 0.25, 0.125];
-    const nearest = values.reduce((best, value) =>
-      Math.abs(beats - value) < Math.abs(beats - best) ? value : best,
+    const nearest = SHEET_NOTE_BEATS.reduce((closest, candidate) =>
+      Math.abs(beats - candidate) < Math.abs(beats - closest) ? candidate : closest,
     );
 
     return {
       beats: nearest,
-      flags: nearest >= 1 ? 0 : nearest >= 0.5 ? 1 : nearest >= 0.25 ? 2 : 3,
-      hollow: nearest >= 2,
-      dotted: nearest === 3 || nearest === 1.5 || nearest === 0.75,
-      whole: nearest >= 4,
+      flags:
+        nearest >= QUARTER_NOTE_BEATS
+          ? 0
+          : nearest >= EIGHTH_NOTE_BEATS
+            ? 1
+            : nearest >= SIXTEENTH_NOTE_BEATS
+              ? 2
+              : 3,
+      hollow: nearest >= HALF_NOTE_BEATS,
+      dotted:
+        nearest === DOTTED_HALF_NOTE_BEATS ||
+        nearest === DOTTED_QUARTER_NOTE_BEATS ||
+        nearest === DOTTED_EIGHTH_NOTE_BEATS,
+      whole: nearest >= WHOLE_NOTE_BEATS,
     };
   }
 

@@ -57,6 +57,10 @@ export enum GameState {
   Results = 'results',
 }
 
+export function shouldPlayMissedNote(note: SongNote): boolean {
+  return !note.audioScheduled;
+}
+
 function getFeedbackColors(): Record<NoteGrade | 'MISS', string> {
   const c = themeManager.css;
   return {
@@ -668,6 +672,7 @@ export class Game {
 
   setStandardNotation(enabled: boolean): void {
     this.renderer.setStandardNotation(enabled);
+    this.noteManager.scheduleSelectedNotesAhead = enabled;
     this._resizeHandle.classList.toggle('hidden', enabled);
     this._resizeHandle.classList.toggle('active', !enabled);
   }
@@ -685,7 +690,9 @@ export class Game {
   }
 
   private _setupNoteCallbacks(): void {
-    this.noteManager.onMiss = (note) => this._playNoteOnce(note);
+    this.noteManager.onMiss = (note) => {
+      if (shouldPlayMissedNote(note)) this._playNoteOnce(note);
+    };
     // Background/accompaniment audio is scheduled ahead of its audible time
     // (see _scheduleAutoNote); onAutoPlayOn no longer triggers audio here.
     this.noteManager.onAutoPlayOn = null;
@@ -740,6 +747,12 @@ export class Game {
 
     this._pressedLanes.set(lane, velocity);
     const activeNote = this.noteManager.findActiveNoteForLane(this.currentTime, lane);
+
+    if (activeNote?.selected && this.renderer.standardNotation) {
+      const scheduledId = `auto_${activeNote.track}_${activeNote.time}_${activeNote.key}`;
+      this._autoScheduler.cancel(scheduledId);
+      this._synth.noteOff(scheduledId);
+    }
     if (!this.mainTrackMuted) {
       const patch = activeNote
         ? this._patchForNote(activeNote.program, activeNote.channel)
@@ -960,7 +973,7 @@ export class Game {
       noteName: note.key,
       midiOverride: note.rawMidi,
       patch: this._patchForNote(note.program, note.channel),
-      when: this._synth.now() + aheadRealSec,
+      when: this._synth.scheduleTime(aheadRealSec),
       durationMs: (note.duration * 1000) / this.speedMultiplier,
     });
   }

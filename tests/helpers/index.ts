@@ -84,6 +84,8 @@ export {
   clickBackToHome,
 } from './page/home.js';
 
+export { runInBrowser } from './page/browser.js';
+
 export {
   expectSheetScreenActive,
   expectSheetScreenInactive,

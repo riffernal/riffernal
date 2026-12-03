@@ -4,6 +4,7 @@ import {
   type AutoVoiceEntry,
 } from '../../../../frontend/src/game/AutoVoiceScheduler.js';
 import type { Patch } from '../../../../frontend/src/audio/patches/Patch.js';
+import { Synth } from '../../../../frontend/src/audio/Synth.js';
 
 const dummyPatch: Patch = {
   name: 'dummy',
@@ -16,6 +17,16 @@ const makeEntry = (id: string, when: number): AutoVoiceEntry => ({
   patch: dummyPatch,
   when,
   durationMs: 250,
+});
+
+test('schedule time compensates for audible output latency', () => {
+  const synth = new Synth();
+  Object.assign(synth, {
+    _ctx: { currentTime: 10, outputLatency: 0.04, baseLatency: 0.02 },
+  });
+
+  expect(synth.scheduleTime(0.2)).toBeCloseTo(10.16, 5);
+  expect(synth.scheduleTime(0.01)).toBe(10);
 });
 
 test('drain builds nothing while the queue is empty', () => {
@@ -62,6 +73,17 @@ test('drains the whole burst before the earliest voice is due', () => {
   expect(frames).toBeLessThanOrEqual(12);
 });
 
+test('builds the earliest-deadline voice before future voices', () => {
+  const built: AutoVoiceEntry[] = [];
+  const scheduler = new AutoVoiceScheduler((entry) => built.push(entry));
+  scheduler.enqueue(makeEntry('future', 100.15));
+  scheduler.enqueue(makeEntry('due-now', 100));
+
+  scheduler.drain(100, 1 / 60);
+
+  expect(built.map((entry) => entry.id)).toEqual(['due-now', 'future']);
+});
+
 test('build callback receives the full entry', () => {
   const built: AutoVoiceEntry[] = [];
   const s = new AutoVoiceScheduler((e) => built.push(e));
@@ -80,6 +102,18 @@ test('build callback receives the full entry', () => {
   expect(built[0].midiOverride).toBe(45);
   expect(built[0].when).toBe(12.3);
   expect(built[0].durationMs).toBe(400);
+});
+
+test('cancel drops only the matching unbuilt voice', () => {
+  const built: AutoVoiceEntry[] = [];
+  const scheduler = new AutoVoiceScheduler((entry) => built.push(entry));
+  scheduler.enqueue(makeEntry('first', 100.2));
+  scheduler.enqueue(makeEntry('second', 100.2));
+
+  scheduler.cancel('first');
+  scheduler.drain(100, 1 / 60);
+
+  expect(built.map((entry) => entry.id)).toEqual(['second']);
 });
 
 test('clear drops unbuilt voices without building them', () => {

@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { CANVAS_HEIGHT, CANVAS_WIDTH, makeSong } from '../../helpers/index.js';
+import { CANVAS_HEIGHT, CANVAS_WIDTH, makeSong, runInBrowser } from '../../helpers/index.js';
 
 function indent(code: string, spaces: number): string {
   if (!code) return code;
@@ -60,7 +60,7 @@ test('chord notes have heads at same vertical position', async ({ page }) => {
     ),
   );
 
-  const bottoms = (await page.evaluate(`(async () => {
+  const bottoms = (await runInBrowser(page, `(async () => {
     const { NoteManager } = await import('/js/game/NoteManager.js');
     const { getPianoKeyLayout } = await import('/js/utils/notes.js');
 ${indent(RENDERER_SCAFFOLD, 4)}
@@ -110,7 +110,7 @@ interface SpanMeasure {
 test('notes dock flush inside their key at the hit line', async ({ page }) => {
   await page.goto('/');
 
-  const result = (await page.evaluate(`(async () => {
+  const result = (await runInBrowser(page, `(async () => {
     const { getPianoKeyLayout } = await import('/js/utils/notes.js');
     const { HIT_ZONE_Y_RATIO } = await import('/js/game/NoteManager.js');
 ${indent(RENDERER_SCAFFOLD, 4)}
@@ -150,7 +150,7 @@ ${indent(RENDERER_SCAFFOLD, 4)}
 test('up-screen notes keep most of their key width', async ({ page }) => {
   await page.goto('/');
 
-  const result = (await page.evaluate(`(async () => {
+  const result = (await runInBrowser(page, `(async () => {
     const { getPianoKeyLayout } = await import('/js/utils/notes.js');
 ${indent(RENDERER_SCAFFOLD, 4)}
 
@@ -179,7 +179,7 @@ ${indent(RENDERER_SCAFFOLD, 4)}
 test('full standard notation expands the staff through the play area', async ({ page }) => {
   await page.goto('/');
 
-  const layout = (await page.evaluate(`(async () => {
+  const layout = (await runInBrowser(page, `(async () => {
     const { Renderer } = await import('/js/game/rendering/Renderer.js');
     const canvas = document.createElement('canvas');
     canvas.style.width = '${CANVAS_WIDTH}px';
@@ -238,7 +238,7 @@ test('full standard notation expands the staff through the play area', async ({ 
 test('standard notation uses readable duration symbols and grand-staff spacing', async ({ page }) => {
   await page.goto('/');
 
-  const result = (await page.evaluate(`(async () => {
+  const result = (await runInBrowser(page, `(async () => {
     const { Renderer } = await import('/js/game/rendering/Renderer.js');
     const canvas = document.createElement('canvas');
     canvas.style.width = '${CANVAS_WIDTH}px';
@@ -287,7 +287,7 @@ test('standard notation uses readable duration symbols and grand-staff spacing',
 test('staff pitch positions follow standard treble and bass reference lines', async ({ page }) => {
   await page.goto('/');
 
-  const positions = (await page.evaluate(`(async () => {
+  const positions = (await runInBrowser(page, `(async () => {
     const { Renderer } = await import('/js/game/rendering/Renderer.js');
     const { NoteManager } = await import('/js/game/NoteManager.js');
     const { HandSide } = await import('/js/utils/notes.js');
@@ -345,7 +345,7 @@ test('staff pitch positions follow standard treble and bass reference lines', as
 test('sharps preserve the natural note staff position', async ({ page }) => {
   await page.goto('/');
 
-  const result = (await page.evaluate(`(async () => {
+  const result = (await runInBrowser(page, `(async () => {
     const { Renderer, TREBLE_STAFF_POSITIONS } = await import('/js/game/rendering/Renderer.js');
     const { NoteManager } = await import('/js/game/NoteManager.js');
     const canvas = document.createElement('canvas');
@@ -387,7 +387,7 @@ test('sharps preserve the natural note staff position', async ({ page }) => {
 test('down-stem notes draw eighth-note flags on the note side', async ({ page }) => {
   await page.goto('/');
 
-  const result = (await page.evaluate(`(async () => {
+  const result = (await runInBrowser(page, `(async () => {
     const { Renderer } = await import('/js/game/rendering/Renderer.js');
     const canvas = document.createElement('canvas');
     canvas.style.width = '640px';
