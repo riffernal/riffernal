@@ -9,6 +9,7 @@ import {
   handColor,
   HandSide,
   PracticeHand,
+  HAND_SPLIT_MIDI,
 } from '../utils/notes.js';
 import type { Song, Note } from '../utils/MidiParser.js';
 import type { Renderer } from './rendering/Renderer.js';
@@ -26,6 +27,9 @@ import {
 export const SCROLL_SPEED = 400;
 
 export const HIT_ZONE_Y_RATIO = 0.82;
+
+const MIDI_A0 = 21;
+const CHORD_HAND_CROSSOVER_SEMITONES = 5;
 
 /** How far ahead of its audible time a background voice is built on the
  *  audio clock. Spreads voice creation across frames so dense multi-track
@@ -216,10 +220,11 @@ export class NoteManager {
         const lower = chord[0];
         const upper = chord[1];
         const gap = upper.lane - lower.lane;
-        const crossesHandSplit =
-          handForKey(lower.key) === HandSide.Left && handForKey(upper.key) === HandSide.Right;
+        const handSplitLane = HAND_SPLIT_MIDI - MIDI_A0;
+        const crossesCrossover =
+          lower.lane <= handSplitLane + CHORD_HAND_CROSSOVER_SEMITONES && upper.lane > handSplitLane;
 
-        if (gap >= 12 && crossesHandSplit) {
+        if (gap >= 12 && crossesCrossover) {
           lower.hand = HandSide.Left;
           upper.hand = HandSide.Right;
         }

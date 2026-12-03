@@ -1,4 +1,4 @@
-import type { Page } from '@playwright/test';
+import { expect, type Page } from '@playwright/test';
 
 export async function runInBrowser<T>(page: Page, script: string): Promise<T> {
   const resultId = `browser-test-result-${crypto.randomUUID()}`;
@@ -21,6 +21,7 @@ export async function runInBrowser<T>(page: Page, script: string): Promise<T> {
   });
   const output = page.locator(`#${resultId}`);
   await output.waitFor({ state: 'attached' });
+  await expect(output).toHaveAttribute('data-status', /success|error/);
   const status = await output.getAttribute('data-status');
   const text = (await output.textContent()) ?? '';
 

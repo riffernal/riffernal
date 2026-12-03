@@ -18,14 +18,14 @@ const H = 800;
 
 // -- hand assignment ----------------------------------------------------------
 
-test('does not split a wide chord when both notes are on the same side of the hand split', () => {
+test('splits a wide chord within the shared hand crossover', () => {
   const nm = new NoteManager();
   load(nm, [
     { time: 0, key: 'D4', duration: 1 },
-    { time: 0, key: 'D5', duration: 1 },
+    { time: 0, key: 'D#5', duration: 1 },
   ]);
 
-  expect(nm.notes.map((note) => note.hand)).toEqual([HandSide.Right, HandSide.Right]);
+  expect(nm.notes.map((note) => note.hand)).toEqual([HandSide.Left, HandSide.Right]);
 });
 
 test('scheduled standard-notation notes are not replayed on miss', () => {
