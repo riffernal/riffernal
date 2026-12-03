@@ -9,6 +9,7 @@ import {
   handColor,
   HandSide,
   PracticeHand,
+  HAND_SPLIT_MIDI,
 } from '../utils/notes.js';
 import type { Song, Note } from '../utils/MidiParser.js';
 import type { Renderer } from './rendering/Renderer.js';
@@ -26,6 +27,9 @@ import {
 export const SCROLL_SPEED = 400;
 
 export const HIT_ZONE_Y_RATIO = 0.82;
+
+const MIDI_A0 = 21;
+const CHORD_HAND_CROSSOVER_SEMITONES = 5;
 
 /** How far ahead of its audible time a background voice is built on the
  *  audio clock. Spreads voice creation across frames so dense multi-track
@@ -110,6 +114,7 @@ export class NoteManager {
   onResolve: ((result: ResolveResult) => void) | null = null;
   onAutoPlayOn: ((note: SongNote) => void) | null = null;
   onAutoPlaySchedule: ((note: SongNote) => void) | null = null;
+  scheduleSelectedNotesAhead = false;
   learningMode = false;
   practiceHand: PracticeHand = PracticeHand.Both;
   private _nextNoteIndex = 0;
@@ -165,6 +170,7 @@ export class NoteManager {
         };
       })
       .sort((a, b) => a.time - b.time);
+    this._assignChordHands();
     this._noteEndMax = new Array(this.notes.length);
     let maxEnd = 0;
     for (let i = 0; i < this.notes.length; i++) {
@@ -191,6 +197,40 @@ export class NoteManager {
       if (!this._laneHand.has(note.lane)) {
         this._laneHand.set(note.lane, note.hand);
       }
+    }
+  }
+
+  private _assignChordHands(): void {
+    let start = 0;
+
+    while (start < this.notes.length) {
+      let end = start + 1;
+
+      while (
+        end < this.notes.length &&
+        this.notes[end].track === this.notes[start].track &&
+        Math.abs(this.notes[end].time - this.notes[start].time) < 0.001
+      ) {
+        end++;
+      }
+
+      const chord = this.notes.slice(start, end).sort((a, b) => a.lane - b.lane);
+
+      if (chord.length === 2) {
+        const lower = chord[0];
+        const upper = chord[1];
+        const gap = upper.lane - lower.lane;
+        const handSplitLane = HAND_SPLIT_MIDI - MIDI_A0;
+        const crossesCrossover =
+          lower.lane <= handSplitLane + CHORD_HAND_CROSSOVER_SEMITONES && upper.lane > handSplitLane;
+
+        if (gap >= 12 && crossesCrossover) {
+          lower.hand = HandSide.Left;
+          upper.hand = HandSide.Right;
+        }
+      }
+
+      start = end;
     }
   }
 
@@ -349,19 +389,16 @@ export class NoteManager {
    *  themselves on schedule. Returns true when the note was handled and the
    *  scan should move on. */
   private _resolveAutoPlayNote(note: SongNote, timeDiff: number, currentTime: number): boolean {
-    if (!this._isAutoPlayNote(note) || note.autoPlayed) return false;
-
-    // Hand the voice to the synth slightly before it is due, scheduled on
-    // the audio clock. Learned-mode freeze holds the clock, so ahead-of-time
-    // scheduling must wait until the wait resolves to keep accompaniment in
-    // sync with the player.
     const waitingFrozen =
       this.learningMode && this._learningAnchor !== null && currentTime === this._learningAnchor;
+    const shouldScheduleAhead = this._isAutoPlayNote(note) || this.scheduleSelectedNotesAhead;
 
-    if (!note.audioScheduled && !waitingFrozen && timeDiff <= AUTO_SCHEDULE_AHEAD) {
+    if (shouldScheduleAhead && !note.audioScheduled && !waitingFrozen && timeDiff <= AUTO_SCHEDULE_AHEAD) {
       note.audioScheduled = true;
       if (this.onAutoPlaySchedule) this.onAutoPlaySchedule(note);
     }
+
+    if (!this._isAutoPlayNote(note) || note.autoPlayed) return false;
 
     if (timeDiff > 0) return false;
 

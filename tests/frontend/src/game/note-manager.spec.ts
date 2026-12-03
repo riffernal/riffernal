@@ -1,7 +1,8 @@
 import { test, expect } from 'bun:test';
 import { NoteGrade } from '../../../../frontend/src/game/scoring.ts';
 import { NoteManager, type SongNote } from '../../../../frontend/src/game/NoteManager.ts';
-import { NOTE_TO_LANE, PracticeHand } from '../../../../frontend/src/utils/notes.ts';
+import { shouldPlayMissedNote } from '../../../../frontend/src/game/Game.ts';
+import { HandSide, NOTE_TO_LANE, PracticeHand } from '../../../../frontend/src/utils/notes.ts';
 import { makeSong } from '../../../helpers/song.js';
 
 // NoteManager only reads the note fields these tests exercise; the SongData
@@ -14,6 +15,39 @@ const load = (
 };
 
 const H = 800;
+
+// -- hand assignment ----------------------------------------------------------
+
+test('splits a wide chord within the shared hand crossover', () => {
+  const nm = new NoteManager();
+  load(nm, [
+    { time: 0, key: 'D4', duration: 1 },
+    { time: 0, key: 'D#5', duration: 1 },
+  ]);
+
+  expect(nm.notes.map((note) => note.hand)).toEqual([HandSide.Left, HandSide.Right]);
+});
+
+test('scheduled standard-notation notes are not replayed on miss', () => {
+  const nm = new NoteManager();
+  load(nm, [{ time: 0, key: 'C4', duration: 0.25 }]);
+  const note = nm.notes[0];
+  note.audioScheduled = true;
+
+  expect(shouldPlayMissedNote(note)).toBe(false);
+});
+
+test('schedules player notes ahead for standard notation', () => {
+  const nm = new NoteManager();
+  load(nm, [{ time: 1, key: 'C4', duration: 0.25 }]);
+  nm.scheduleSelectedNotesAhead = true;
+  const scheduled: SongNote[] = [];
+  nm.onAutoPlaySchedule = (note) => scheduled.push(note);
+
+  nm.update(0.8, H);
+
+  expect(scheduled.map((note) => note.time)).toEqual([1]);
+});
 
 // -- hit timing ---------------------------------------------------------------
 

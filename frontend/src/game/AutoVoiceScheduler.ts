@@ -45,7 +45,17 @@ export class AutoVoiceScheduler {
   }
 
   enqueue(entry: AutoVoiceEntry): void {
-    this._queue.push(entry);
+    const nextIndex = this._queue.findIndex((queued) => queued.when > entry.when);
+    if (nextIndex === -1) {
+      this._queue.push(entry);
+      return;
+    }
+
+    this._queue.splice(nextIndex, 0, entry);
+  }
+
+  cancel(id: string): void {
+    this._queue = this._queue.filter((entry) => entry.id !== id);
   }
 
   /** Drops unbuilt voices (seek/restart: their `when` belongs to the old
