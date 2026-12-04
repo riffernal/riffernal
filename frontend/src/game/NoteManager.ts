@@ -283,6 +283,10 @@ export class NoteManager {
     const continuesChord =
       chordStart !== undefined && realTime - chordStart <= LEARNING_CHORD_WINDOW;
 
+    if (correct) {
+      this.playedNotes = this.playedNotes.filter((note) => note.correct || note.time !== time);
+    }
+
     if (!continuesChord) {
       this.playedNotes = this.playedNotes.filter((note) => note.hand !== hand);
       this._playedChordStarts.set(hand, realTime);

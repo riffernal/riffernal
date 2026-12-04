@@ -108,6 +108,16 @@ test('played-note chords are retained independently for each hand', () => {
   expect(nm.playedNotes.map((note) => note.key)).toEqual(['C3', 'E3', 'G4']);
 });
 
+test('a correct press removes a wrong note from the opposite hand at the same time', () => {
+  const nm = new NoteManager();
+  nm.recordPlayedNote('D3', 2, false, 1000);
+  nm.recordPlayedNote('C4', 2, true, 1050);
+
+  expect(nm.playedNotes.map((note) => ({ key: note.key, correct: note.correct }))).toEqual([
+    { key: 'C4', correct: true },
+  ]);
+});
+
 test('frozen game time still starts a new chord after the real-time window', () => {
   const nm = new NoteManager();
   nm.recordPlayedNote('D3', 2, false, 1000);
