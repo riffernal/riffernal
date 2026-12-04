@@ -51,6 +51,30 @@ test('schedules player notes ahead for standard notation', () => {
 
 // -- played-note feedback -----------------------------------------------------
 
+test('played notes retain the matched song note duration', () => {
+  const nm = new NoteManager();
+  nm.recordPlayedNote('C4', 1, true, 1000, 0.75);
+
+  expect(nm.playedNotes[0].duration).toBe(0.75);
+});
+
+test('an accepted partial learn-mode chord exposes its matched note', () => {
+  const nm = new NoteManager();
+  load(nm, [
+    { time: 1, key: 'C4', duration: 0.75 },
+    { time: 1, key: 'E4', duration: 0.25 },
+  ]);
+  nm.learningMode = true;
+  nm.update(1, H);
+  nm.getEarliestWaitTime(1);
+
+  const outcome = nm.checkLearningHit(1, NOTE_TO_LANE.get('C4')!);
+
+  expect(outcome.accepted).toBe(true);
+  expect(outcome.results).toEqual([]);
+  expect(outcome.matchedNote?.duration).toBe(0.75);
+});
+
 test('played notes accumulate into a chord within the chord window', () => {
   const nm = new NoteManager();
   nm.recordPlayedNote('C4', 1, true, 1000);

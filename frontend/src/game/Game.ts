@@ -776,7 +776,14 @@ export class Game {
     if (this.renderer.standardNotation) {
       this._cancelScheduledNotes(outcome.results, activeNote);
     }
-    this.noteManager.recordPlayedNote(noteName, this.currentTime, outcome.correct);
+    const matchedNote = outcome.matchedNote ?? outcome.results[0]?.note;
+    this.noteManager.recordPlayedNote(
+      noteName,
+      this.currentTime,
+      outcome.correct,
+      performance.now(),
+      matchedNote?.duration,
+    );
     this._spawnPerfectParticles(outcome.results);
     this._triggerGrind(outcome.results);
   }
@@ -801,7 +808,11 @@ export class Game {
     this._synth.noteOn(noteName, patch, undefined, activeNote?.rawMidi);
   }
 
-  private _resolveHit(lane: number): { results: HitResult[]; correct: boolean } {
+  private _resolveHit(lane: number): {
+    results: HitResult[];
+    correct: boolean;
+    matchedNote?: SongNote;
+  } {
     if (this.learningMode) {
       // While frozen, game time is pinned at the note, so the offset must come
       // from real time vs the freeze anchor. Unfrozen (early) presses fall
@@ -825,7 +836,11 @@ export class Game {
         this.renderer.flashWrongKey(lane);
         this.scoreDisplay?.showFeedback('Wrong', getFeedbackColors().MISS);
       }
-      return { results: outcome.results, correct: outcome.accepted };
+      return {
+        results: outcome.results,
+        correct: outcome.accepted,
+        matchedNote: outcome.matchedNote,
+      };
     }
     const r = this.noteManager.checkHit(this.currentTime, lane, this.octaveAgnostic);
     if (

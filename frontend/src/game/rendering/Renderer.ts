@@ -1546,20 +1546,38 @@ export class Renderer {
   ): void {
     for (const note of notes) {
       if (note.time < L.viewStart || note.time > L.viewEnd) continue;
+      const staffTop = note.hand === HandSide.Left ? bassTop : trebleTop;
+
+      if (!note.correct) {
+        this._drawWrongPlayedNote(note, staffTop, L);
+        continue;
+      }
+
       this._drawSheetNote(
         {
           ...note,
-          duration: 0.125,
-          correct: note.correct,
+          duration: note.duration ?? 0.125,
           hit: false,
-          missed: !note.correct,
-          failing: !note.correct,
+          missed: false,
+          failing: false,
           selected: true,
         },
-        note.hand === HandSide.Left ? bassTop : trebleTop,
+        staffTop,
         L,
       );
     }
+  }
+
+  private _drawWrongPlayedNote(note: PlayedNote, staffTop: number, L: SheetLayout): void {
+    const position = sheetNotePosition(note);
+    if (position === undefined) return;
+
+    const x = L.barX + ((note.time - L.viewStart) / (L.viewEnd - L.viewStart)) * L.barW;
+    const y = staffTop + (8 - position) * (L.staffLineSpacing / 2);
+    L.ctx.fillStyle = themeManager.css.accentRed;
+    L.ctx.beginPath();
+    L.ctx.arc(x, y, SHEET_NOTE_RADIUS * L.scale, 0, Math.PI * 2);
+    L.ctx.fill();
   }
 
   private _drawPlaybackCursor(

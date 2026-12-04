@@ -547,6 +547,87 @@ test('standard notation displays only the latest played chord per hand', async (
   expect(result[1].position.y).not.toBe(result[2].position.y);
 });
 
+test('correct played notes reuse the matched note duration and wrong notes are plain circles', async ({
+  page,
+}) => {
+  await page.goto('/');
+
+  const result = (await runInBrowser(page, `(async () => {
+    const { Renderer } = await import('/js/game/rendering/Renderer.js');
+    const { NoteManager } = await import('/js/game/NoteManager.js');
+    const canvas = document.createElement('canvas');
+    canvas.style.width = '${CANVAS_WIDTH}px';
+    canvas.style.height = '${CANVAS_HEIGHT}px';
+    document.body.appendChild(canvas);
+    const renderer = new Renderer(canvas);
+    renderer.setStandardNotation(true);
+    const notes = new NoteManager();
+    notes.loadSong(${JSON.stringify(
+      makeSong([
+        { time: 0.3, key: 'C4', duration: 0.5 },
+        { time: 0.7, key: 'E4', duration: 0.25 },
+      ]),
+    )});
+    notes.recordPlayedNote('C4', 0.3, true, 1000, 0.5);
+    notes.recordPlayedNote('F#4', 0.7, false, 1100);
+    const calls = [];
+    const originalNote = Renderer.prototype._drawSheetNote;
+    const originalStem = Renderer.prototype._drawSheetStem;
+    const originalSharp = Renderer.prototype._drawSheetSharp;
+    const originalLedger = Renderer.prototype._drawLedgerLines;
+    const originalArc = CanvasRenderingContext2D.prototype.arc;
+    Renderer.prototype._drawSheetNote = function (note, staff, layout) {
+      if (note.correct !== undefined) {
+        calls.push({ key: note.key, duration: note.duration });
+        this._drawingPlayedNote = true;
+      }
+      const result = originalNote.call(this, note, staff, layout);
+      this._drawingPlayedNote = false;
+      return result;
+    };
+    Renderer.prototype._drawSheetStem = function (...args) {
+      if (this._drawingPlayedNote) calls.push({ operation: 'stem' });
+      return originalStem.apply(this, args);
+    };
+    Renderer.prototype._drawSheetSharp = function (...args) {
+      if (this._drawingPlayedNote) calls.push({ operation: 'sharp' });
+      return originalSharp.apply(this, args);
+    };
+    Renderer.prototype._drawLedgerLines = function (...args) {
+      if (this._drawingPlayedNote) calls.push({ operation: 'ledger' });
+      return originalLedger.apply(this, args);
+    };
+    CanvasRenderingContext2D.prototype.arc = function (...args) {
+      calls.push({ operation: 'circle', radius: args[2] });
+      return originalArc.apply(this, args);
+    };
+    renderer.drawSheetMusic(
+      notes.trebleNotes,
+      notes.bassNotes,
+      0.7,
+      notes.getSongDuration(),
+      undefined,
+      { start: 0, end: 1 },
+      120,
+      undefined,
+      notes.playedNotes,
+    );
+    Renderer.prototype._drawSheetNote = originalNote;
+    Renderer.prototype._drawSheetStem = originalStem;
+    Renderer.prototype._drawSheetSharp = originalSharp;
+    Renderer.prototype._drawLedgerLines = originalLedger;
+    CanvasRenderingContext2D.prototype.arc = originalArc;
+    return calls;
+  })()`)) as Array<{ key?: string; duration?: number; operation?: string; radius?: number }>;
+
+  expect(result).toContainEqual({ key: 'C4', duration: 0.5 });
+  expect(result).toContainEqual({ operation: 'circle', radius: 13.5 });
+  expect(result.filter((call) => call.key !== undefined)).toHaveLength(1);
+  expect(result.filter((call) => call.operation === 'stem')).toHaveLength(1);
+  expect(result.filter((call) => call.operation === 'ledger')).toHaveLength(1);
+  expect(result.some((call) => call.operation === 'sharp')).toBe(false);
+});
+
 test('played-key overlays retain the latest chord without a time-based expiry', async ({ page }) => {
   await page.goto('/');
 
