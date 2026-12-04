@@ -419,6 +419,31 @@ test.describe('Standard notation scheduling', () => {
     ]);
   });
 
+  test('correct presses retain their matched duration, including partial chords', async ({ page }) => {
+    const song = makeSong([
+      { time: 2.0, key: 'C3', duration: 0.75 },
+      { time: 2.0, key: 'E3', duration: 0.25 },
+    ]);
+    await bootGame(page, song);
+    const result = await page.evaluate(() => {
+      const game = (window as any)._testGame;
+      game.setStandardNotation(true);
+      game.learningMode = true;
+      game.noteManager.learningMode = true;
+      game.noteManager.update(2.0, game.renderer.height);
+      game.currentTime = 2.0;
+      game.noteManager.getEarliestWaitTime(2.0);
+      game._handleNoteOn('C3', 'test', 100);
+      const played = game.noteManager.playedNotes;
+      game.backToMenu();
+      return played;
+    });
+
+    expect(result).toHaveLength(1);
+    expect(result[0].correct).toBe(true);
+    expect(result[0].duration).toBe(0.75);
+  });
+
   test('a played note does not fire again from the pre-scheduled voice', async ({ page }) => {
     const song = makeSong([{ time: 1.0, key: 'C3', duration: 0.25 }]);
     await bootGame(page, song);

@@ -6,10 +6,13 @@ import {
   getPianoKeyLayout,
   WHITE_KEY_COUNT,
   handColor,
-  HandSide,
   NOTE_SHORT_NAMES,
   whiteKeyWidth,
   countWhiteKeysInRange,
+  clefForNote,
+  groupNotesByClef,
+  staffPositionForNote,
+  type StaffAssignment,
 } from '../../utils/notes.js';
 import type { PianoKeyLayout, VisibleRange } from '../../utils/notes.js';
 import { HIT_ZONE_Y_RATIO } from '../NoteManager.js';
@@ -34,117 +37,7 @@ const STAFF_BOTTOM_PADDING = 5;
  *  with image-rendering: pixelated for the retro pixel look. */
 const PIXEL_RENDER_SCALE = 0.5;
 
-export const CLEF_TYPES = {
-  BASS: 'bass',
-  TREBLE: 'treble',
-} as const;
-
-function diatonicStaffPositions(reference: string): Record<string, number> {
-  const letters = ['C', 'D', 'E', 'F', 'G', 'A', 'B'];
-  const index = (name: string): number => {
-    const match = name.match(/^([A-G])(\d)$/)!;
-    return parseInt(match[2], 10) * letters.length + letters.indexOf(match[1]);
-  };
-  const referenceIndex = index(reference);
-  return Object.fromEntries(
-    NOTE_NAMES.map((name) => [name, index(name.replace('#', '')) - referenceIndex]),
-  );
-}
-
-export const BASS_STAFF_POSITIONS = diatonicStaffPositions('G2');
-
-export const TREBLE_STAFF_POSITIONS = diatonicStaffPositions('E4');
-
-export const NOTE_TO_CLEF: Record<string, string> = {
-  A0: CLEF_TYPES.BASS,
-  'A#0': CLEF_TYPES.BASS,
-  B0: CLEF_TYPES.BASS,
-  C1: CLEF_TYPES.BASS,
-  'C#1': CLEF_TYPES.BASS,
-  D1: CLEF_TYPES.BASS,
-  'D#1': CLEF_TYPES.BASS,
-  E1: CLEF_TYPES.BASS,
-  F1: CLEF_TYPES.BASS,
-  'F#1': CLEF_TYPES.BASS,
-  G1: CLEF_TYPES.BASS,
-  'G#1': CLEF_TYPES.BASS,
-  A1: CLEF_TYPES.BASS,
-  'A#1': CLEF_TYPES.BASS,
-  B1: CLEF_TYPES.BASS,
-  C2: CLEF_TYPES.BASS,
-  'C#2': CLEF_TYPES.BASS,
-  D2: CLEF_TYPES.BASS,
-  'D#2': CLEF_TYPES.BASS,
-  E2: CLEF_TYPES.BASS,
-  F2: CLEF_TYPES.BASS,
-  'F#2': CLEF_TYPES.BASS,
-  G2: CLEF_TYPES.BASS,
-  'G#2': CLEF_TYPES.BASS,
-  A2: CLEF_TYPES.BASS,
-  'A#2': CLEF_TYPES.BASS,
-  B2: CLEF_TYPES.BASS,
-  C3: CLEF_TYPES.BASS,
-  'C#3': CLEF_TYPES.BASS,
-  D3: CLEF_TYPES.BASS,
-  'D#3': CLEF_TYPES.BASS,
-  E3: CLEF_TYPES.BASS,
-  F3: CLEF_TYPES.BASS,
-  'F#3': CLEF_TYPES.BASS,
-  G3: CLEF_TYPES.BASS,
-  'G#3': CLEF_TYPES.BASS,
-  A3: CLEF_TYPES.BASS,
-  'A#3': CLEF_TYPES.BASS,
-  B3: CLEF_TYPES.BASS,
-  C4: CLEF_TYPES.TREBLE,
-  'C#4': CLEF_TYPES.TREBLE,
-  D4: CLEF_TYPES.TREBLE,
-  'D#4': CLEF_TYPES.TREBLE,
-  E4: CLEF_TYPES.TREBLE,
-  F4: CLEF_TYPES.TREBLE,
-  'F#4': CLEF_TYPES.TREBLE,
-  G4: CLEF_TYPES.TREBLE,
-  'G#4': CLEF_TYPES.TREBLE,
-  A4: CLEF_TYPES.TREBLE,
-  'A#4': CLEF_TYPES.TREBLE,
-  B4: CLEF_TYPES.TREBLE,
-  C5: CLEF_TYPES.TREBLE,
-  'C#5': CLEF_TYPES.TREBLE,
-  D5: CLEF_TYPES.TREBLE,
-  'D#5': CLEF_TYPES.TREBLE,
-  E5: CLEF_TYPES.TREBLE,
-  F5: CLEF_TYPES.TREBLE,
-  'F#5': CLEF_TYPES.TREBLE,
-  G5: CLEF_TYPES.TREBLE,
-  'G#5': CLEF_TYPES.TREBLE,
-  A5: CLEF_TYPES.TREBLE,
-  'A#5': CLEF_TYPES.TREBLE,
-  B5: CLEF_TYPES.TREBLE,
-  C6: CLEF_TYPES.TREBLE,
-  'C#6': CLEF_TYPES.TREBLE,
-  D6: CLEF_TYPES.TREBLE,
-  'D#6': CLEF_TYPES.TREBLE,
-  E6: CLEF_TYPES.TREBLE,
-  F6: CLEF_TYPES.TREBLE,
-  'F#6': CLEF_TYPES.TREBLE,
-  G6: CLEF_TYPES.TREBLE,
-  'G#6': CLEF_TYPES.TREBLE,
-  A6: CLEF_TYPES.TREBLE,
-  'A#6': CLEF_TYPES.TREBLE,
-  B6: CLEF_TYPES.TREBLE,
-  C7: CLEF_TYPES.TREBLE,
-  'C#7': CLEF_TYPES.TREBLE,
-  D7: CLEF_TYPES.TREBLE,
-  'D#7': CLEF_TYPES.TREBLE,
-  E7: CLEF_TYPES.TREBLE,
-  F7: CLEF_TYPES.TREBLE,
-  'F#7': CLEF_TYPES.TREBLE,
-  G7: CLEF_TYPES.TREBLE,
-  'G#7': CLEF_TYPES.TREBLE,
-  A7: CLEF_TYPES.TREBLE,
-  'A#7': CLEF_TYPES.TREBLE,
-  B7: CLEF_TYPES.TREBLE,
-  C8: CLEF_TYPES.TREBLE,
-};
+export { BASS_STAFF_POSITIONS, TREBLE_STAFF_POSITIONS, NOTE_TO_CLEF } from '../../utils/notes.js';
 
 export interface Particle {
   x: number;
@@ -247,10 +140,11 @@ function pixelBox(
   pixelRect(ctx, x, y, w, h, snapUnit);
 }
 
-function sheetNotePosition(note: Pick<SongNote, 'key' | 'hand'>): number | undefined {
-  return note.hand === HandSide.Left
-    ? BASS_STAFF_POSITIONS[note.key]
-    : TREBLE_STAFF_POSITIONS[note.key];
+function sheetNotePosition(
+  note: Pick<SongNote, 'key' | 'hand'>,
+  assignment: StaffAssignment = 'hand',
+): number | undefined {
+  return staffPositionForNote(note, assignment);
 }
 
 const TAIL_HIGHLIGHT_ALPHA = 0.1;
@@ -549,14 +443,26 @@ export class Renderer {
     if (note.time < vs || note.time > ve) return null;
 
     const staffLineSpacing = SHEET_STAFF_LINE_SPACING * this._activeSheetScale;
-    const pos = sheetNotePosition(note);
+    const assignment = this._staffAssignment();
+    const pos = sheetNotePosition(note, assignment);
     if (pos === undefined) return null;
 
-    const staffTop = note.hand === HandSide.Left ? this.sheetBassTop : this.sheetTrebleTop;
+    const staffTop = this._staffTopForNote(note, assignment);
     const x = barX + ((note.time - vs) / (ve - vs)) * barW;
     const y = staffTop + (8 - pos) * (staffLineSpacing / 2);
 
     return { x, y };
+  }
+
+  private _staffAssignment(): StaffAssignment {
+    return this.standardNotation ? 'pitch' : 'hand';
+  }
+
+  private _staffTopForNote(
+    note: Pick<SongNote, 'key' | 'hand'>,
+    assignment: StaffAssignment,
+  ): number {
+    return clefForNote(note, assignment) === 'bass' ? this.sheetBassTop : this.sheetTrebleTop;
   }
 
   private _noteLayout(
@@ -1253,8 +1159,9 @@ export class Renderer {
   ): void {
     const { ctx, sheetBottom } = L;
     this._drawBeatLines(L, bpm);
-    this._drawSheetNotes(trebleNotes, trebleTop, L);
-    this._drawSheetNotes(bassNotes, bassTop, L);
+    const notesByClef = groupNotesByClef([...trebleNotes, ...bassNotes], this._staffAssignment());
+    this._drawSheetNotes(notesByClef.treble, trebleTop, L);
+    this._drawSheetNotes(notesByClef.bass, bassTop, L);
     this._drawPlayedNotes(playedNotes, trebleTop, bassTop, L);
     this._drawPlaybackCursor(L, currentTime, viewWindow);
     this._drawLoopRegion(L, loop, trebleNotes, bassNotes, selectedLoop);
@@ -1502,7 +1409,7 @@ export class Renderer {
     L: SheetLayout,
   ): void {
     const { ctx, barX, barW, viewStart, viewEnd, staffLineSpacing, scale } = L;
-    const position = sheetNotePosition(note);
+    const position = sheetNotePosition(note, this._staffAssignment());
     if (position === undefined) return;
 
     const x = barX + ((note.time - viewStart) / (viewEnd - viewStart)) * barW;
@@ -1544,22 +1451,41 @@ export class Renderer {
     bassTop: number,
     L: SheetLayout,
   ): void {
+    const assignment = this._staffAssignment();
     for (const note of notes) {
       if (note.time < L.viewStart || note.time > L.viewEnd) continue;
+      const staffTop = clefForNote(note, assignment) === 'bass' ? bassTop : trebleTop;
+
+      if (!note.correct) {
+        this._drawWrongPlayedNote(note, staffTop, L);
+        continue;
+      }
+
       this._drawSheetNote(
         {
           ...note,
-          duration: 0.125,
-          correct: note.correct,
+          duration: note.duration ?? 0.125,
           hit: false,
-          missed: !note.correct,
-          failing: !note.correct,
+          missed: false,
+          failing: false,
           selected: true,
         },
-        note.hand === HandSide.Left ? bassTop : trebleTop,
+        staffTop,
         L,
       );
     }
+  }
+
+  private _drawWrongPlayedNote(note: PlayedNote, staffTop: number, L: SheetLayout): void {
+    const position = sheetNotePosition(note, this._staffAssignment());
+    if (position === undefined) return;
+
+    const x = L.barX + ((note.time - L.viewStart) / (L.viewEnd - L.viewStart)) * L.barW;
+    const y = staffTop + (8 - position) * (L.staffLineSpacing / 2);
+    L.ctx.fillStyle = themeManager.css.accentRed;
+    L.ctx.beginPath();
+    L.ctx.arc(x, y, SHEET_NOTE_RADIUS * L.scale, 0, Math.PI * 2);
+    L.ctx.fill();
   }
 
   private _drawPlaybackCursor(
@@ -1710,9 +1636,10 @@ export class Renderer {
     const { ctx, barX, barW, viewStart, viewEnd, staffLineSpacing } = L;
 
     const notePosition = (n: SongNote): { x: number; y: number } | null => {
-      const pos = sheetNotePosition(n);
+      const assignment = this._staffAssignment();
+      const pos = sheetNotePosition(n, assignment);
       if (pos === undefined) return null;
-      const staffTop = n.hand === HandSide.Left ? this.sheetBassTop : this.sheetTrebleTop;
+      const staffTop = this._staffTopForNote(n, assignment);
       const x = barX + ((n.time - viewStart) / (viewEnd - viewStart)) * barW;
       const y = staffTop + (8 - pos) * (staffLineSpacing / 2);
 

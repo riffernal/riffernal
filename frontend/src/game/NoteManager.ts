@@ -45,6 +45,7 @@ export interface LearningHitOutcome {
   results: HitResult[];
   wrong: boolean;
   accepted: boolean;
+  matchedNote?: SongNote;
 }
 
 export interface SongNote extends Note {
@@ -77,6 +78,7 @@ export interface PlayedNote {
   time: number;
   correct: boolean;
   hand: HandSide;
+  duration?: number;
 }
 
 export interface ActiveNoteRender {
@@ -274,18 +276,23 @@ export class NoteManager {
     time: number,
     correct: boolean,
     realTime: number = performance.now(),
+    duration?: number,
   ): void {
     const hand = handForKey(key);
     const chordStart = this._playedChordStarts.get(hand);
     const continuesChord =
       chordStart !== undefined && realTime - chordStart <= LEARNING_CHORD_WINDOW;
 
+    if (correct) {
+      this.playedNotes = this.playedNotes.filter((note) => note.correct || note.time !== time);
+    }
+
     if (!continuesChord) {
       this.playedNotes = this.playedNotes.filter((note) => note.hand !== hand);
       this._playedChordStarts.set(hand, realTime);
     }
 
-    this.playedNotes.push({ key, time, correct, hand });
+    this.playedNotes.push({ key, time, correct, hand, duration });
   }
 
   resetLearningState(): void {
@@ -888,7 +895,14 @@ export class NoteManager {
     this._learningChordPresses.add(lane);
 
     if (this._learningChordPresses.size < this._learningChordLanes.size) {
-      return { results: [], wrong: false, accepted: true };
+      const matchedNote = this.activeNotes.find(
+        (note) =>
+          this._noteMatchesLane(note, lane, octaveAgnostic, targetPitchClass) &&
+          !note.resolved &&
+          this._isPlayerNote(note) &&
+          Math.abs(note.time - currentTime) <= TIMING.GOOD,
+      );
+      return { results: [], wrong: false, accepted: true, matchedNote };
     }
 
     const results: HitResult[] = [];

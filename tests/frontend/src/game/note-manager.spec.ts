@@ -51,6 +51,30 @@ test('schedules player notes ahead for standard notation', () => {
 
 // -- played-note feedback -----------------------------------------------------
 
+test('played notes retain the matched song note duration', () => {
+  const nm = new NoteManager();
+  nm.recordPlayedNote('C4', 1, true, 1000, 0.75);
+
+  expect(nm.playedNotes[0].duration).toBe(0.75);
+});
+
+test('an accepted partial learn-mode chord exposes its matched note', () => {
+  const nm = new NoteManager();
+  load(nm, [
+    { time: 1, key: 'C4', duration: 0.75 },
+    { time: 1, key: 'E4', duration: 0.25 },
+  ]);
+  nm.learningMode = true;
+  nm.update(1, H);
+  nm.getEarliestWaitTime(1);
+
+  const outcome = nm.checkLearningHit(1, NOTE_TO_LANE.get('C4')!);
+
+  expect(outcome.accepted).toBe(true);
+  expect(outcome.results).toEqual([]);
+  expect(outcome.matchedNote?.duration).toBe(0.75);
+});
+
 test('played notes accumulate into a chord within the chord window', () => {
   const nm = new NoteManager();
   nm.recordPlayedNote('C4', 1, true, 1000);
@@ -82,6 +106,16 @@ test('played-note chords are retained independently for each hand', () => {
   nm.recordPlayedNote('G4', 1.5, true, 1500);
 
   expect(nm.playedNotes.map((note) => note.key)).toEqual(['C3', 'E3', 'G4']);
+});
+
+test('a correct press removes a wrong note from the opposite hand at the same time', () => {
+  const nm = new NoteManager();
+  nm.recordPlayedNote('D3', 2, false, 1000);
+  nm.recordPlayedNote('C4', 2, true, 1050);
+
+  expect(nm.playedNotes.map((note) => ({ key: note.key, correct: note.correct }))).toEqual([
+    { key: 'C4', correct: true },
+  ]);
 });
 
 test('frozen game time still starts a new chord after the real-time window', () => {

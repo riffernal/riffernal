@@ -105,7 +105,69 @@ export enum PracticeHand {
   Right = 'right',
 }
 
+export const CLEF_TYPES = {
+  BASS: 'bass',
+  TREBLE: 'treble',
+} as const;
+
+export type ClefType = (typeof CLEF_TYPES)[keyof typeof CLEF_TYPES];
+
 export const HAND_SPLIT_MIDI = 59; // B3
+
+function diatonicStaffPositions(reference: string): Record<string, number> {
+  const letters = ['C', 'D', 'E', 'F', 'G', 'A', 'B'];
+  const index = (name: string): number => {
+    const match = name.match(/^([A-G])(\d)$/)!;
+    return parseInt(match[2], 10) * letters.length + letters.indexOf(match[1]);
+  };
+  const referenceIndex = index(reference);
+  return Object.fromEntries(
+    NOTE_NAMES.map((name) => [name, index(name.replace('#', '')) - referenceIndex]),
+  );
+}
+
+export const BASS_STAFF_POSITIONS = diatonicStaffPositions('G2');
+export const TREBLE_STAFF_POSITIONS = diatonicStaffPositions('E4');
+export const NOTE_TO_CLEF: Record<string, ClefType> = Object.fromEntries(
+  NOTE_NAMES.map((name) => [
+    name,
+    NOTE_NAMES.indexOf(name) <= HAND_SPLIT_MIDI - 21 ? CLEF_TYPES.BASS : CLEF_TYPES.TREBLE,
+  ]),
+);
+
+export type StaffAssignment = 'hand' | 'pitch';
+
+export function clefForNote(
+  note: { key: string; hand: HandSide },
+  assignment: StaffAssignment = 'hand',
+): ClefType {
+  if (assignment === 'pitch') return NOTE_TO_CLEF[note.key] ?? CLEF_TYPES.TREBLE;
+  return note.hand === HandSide.Left ? CLEF_TYPES.BASS : CLEF_TYPES.TREBLE;
+}
+
+export function staffPositionForNote(
+  note: { key: string; hand: HandSide },
+  assignment: StaffAssignment = 'hand',
+): number | undefined {
+  return clefForNote(note, assignment) === CLEF_TYPES.BASS
+    ? BASS_STAFF_POSITIONS[note.key]
+    : TREBLE_STAFF_POSITIONS[note.key];
+}
+
+export function groupNotesByClef<T extends { key: string; hand: HandSide; time: number }>(
+  notes: readonly T[],
+  assignment: StaffAssignment,
+): Record<ClefType, T[]> {
+  const grouped: Record<ClefType, T[]> = { bass: [], treble: [] };
+
+  for (const note of notes) {
+    grouped[clefForNote(note, assignment)].push(note);
+  }
+
+  grouped.bass.sort((a, b) => a.time - b.time);
+  grouped.treble.sort((a, b) => a.time - b.time);
+  return grouped;
+}
 
 /** GM standard: channel 10 (0-indexed) is percussion. */
 export const GM_DRUM_CHANNEL = 9;
