@@ -243,6 +243,7 @@ export class SheetView {
       { start, end },
       this._game.songBpm,
       selectedLoop,
+      this._game.noteManager.playedNotes,
     );
 
     this._sheetPageInfo.textContent = `${this._sheetCurrentPage + 1} / ${this._sheetPageCount()}`;

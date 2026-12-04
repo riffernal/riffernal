@@ -55,6 +55,7 @@ function evaluateTest(page: import('@playwright/test').Page, arg: TestArg): Prom
     const { Renderer } = await import('/js/game/rendering/Renderer.js');
     const { NoteManager } = await import('/js/game/NoteManager.js');
     const { getPianoKeyLayout } = await import('/js/utils/notes.js');
+    const { themeManager } = await import('/js/themes/ThemeManager.js');
 ${indent(RENDERER_SCAFFOLD, 4)}
 
     const nm = new NoteManager();
@@ -68,7 +69,16 @@ ${indent(arg.setup, 4)}
     const r = createRenderer(c);
     r.clear();
     for (const n of active) {
-      r.drawNote(n.lane, n.y, n.height, n.color, n.alpha, 0, n.key, n.holding);
+      r.drawNote(
+        n.lane,
+        n.y,
+        n.height,
+        n.failing ? themeManager.css.accentRed : n.color,
+        n.alpha,
+        0,
+        n.key,
+        n.holding,
+      );
     }
 
     let n = 0, rs = 0, bs = 0;
@@ -119,10 +129,7 @@ test('handForKey returns left for bass, right for treble', async ({ page }) => {
   expect(result.c5).toBe(true);
 });
 
-// Failing notes (dropped holds, missed) never recolor: they render in the
-// same hand palette as live notes. The incorrect-press feedback lives on
-// the piano keys instead (see piano-press.spec.ts).
-test.describe('failing notes keep the normal hand palette', () => {
+test.describe('failing notes use the failure palette', () => {
   test('non-failing left hand uses cool palette (blue > red)', async ({ page }) => {
     await page.goto('/');
     const r = await evaluateTest(page, {
@@ -149,7 +156,7 @@ test.describe('failing notes keep the normal hand palette', () => {
     expect(r.avgRed).toBeGreaterThan(r.avgBlue);
   });
 
-  test('dropped hold (left hand) stays cool palette', async ({ page }) => {
+  test('dropped hold (left hand) turns red', async ({ page }) => {
     await page.goto('/');
     const r = await evaluateTest(page, {
       notes: [{ time: 0.3, key: 'A2', duration: 0.5 }],
@@ -159,10 +166,10 @@ test.describe('failing notes keep the normal hand palette', () => {
     });
     expect(r.activeCount).toBeGreaterThan(0);
     expect(r.count).toBeGreaterThan(0);
-    expect(r.avgBlue).toBeGreaterThan(r.avgRed);
+    expect(r.avgRed).toBeGreaterThan(r.avgBlue * 1.5);
   });
 
-  test('dropped hold (right hand) stays warm palette', async ({ page }) => {
+  test('dropped hold (right hand) stays red', async ({ page }) => {
     await page.goto('/');
     const r = await evaluateTest(page, {
       notes: [{ time: 0.3, key: 'A4', duration: 0.5 }],
@@ -172,10 +179,10 @@ test.describe('failing notes keep the normal hand palette', () => {
     });
     expect(r.activeCount).toBeGreaterThan(0);
     expect(r.count).toBeGreaterThan(0);
-    expect(r.avgRed).toBeGreaterThan(r.avgBlue);
+    expect(r.avgRed).toBeGreaterThan(r.avgBlue * 1.5);
   });
 
-  test('missed note (left hand) stays cool palette', async ({ page }) => {
+  test('missed note (left hand) turns red', async ({ page }) => {
     await page.goto('/');
     const r = await evaluateTest(page, {
       notes: [{ time: 0.3, key: 'A2', duration: 0.5 }],
@@ -185,10 +192,10 @@ test.describe('failing notes keep the normal hand palette', () => {
     });
     expect(r.activeCount).toBeGreaterThan(0);
     expect(r.count).toBeGreaterThan(0);
-    expect(r.avgBlue).toBeGreaterThan(r.avgRed);
+    expect(r.avgRed).toBeGreaterThan(r.avgBlue * 1.5);
   });
 
-  test('missed note (right hand) stays warm palette', async ({ page }) => {
+  test('missed note (right hand) turns red', async ({ page }) => {
     await page.goto('/');
     const r = await evaluateTest(page, {
       notes: [{ time: 0.3, key: 'A4', duration: 0.5 }],
@@ -198,6 +205,6 @@ test.describe('failing notes keep the normal hand palette', () => {
     });
     expect(r.activeCount).toBeGreaterThan(0);
     expect(r.count).toBeGreaterThan(0);
-    expect(r.avgRed).toBeGreaterThan(r.avgBlue);
+    expect(r.avgRed).toBeGreaterThan(r.avgBlue * 1.5);
   });
 });

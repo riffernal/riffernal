@@ -235,6 +235,54 @@ test('full standard notation expands the staff through the play area', async ({ 
   expect(layout.sheetBottom).toBeLessThanOrEqual(layout.pianoTop);
 });
 
+test('standard notation staff lines reach the right edge', async ({ page }) => {
+  await page.goto('/');
+
+  const result = (await runInBrowser(page, `(async () => {
+    const { Renderer } = await import('/js/game/rendering/Renderer.js');
+    const { NoteManager } = await import('/js/game/NoteManager.js');
+    const { themeManager } = await import('/js/themes/ThemeManager.js');
+    const canvas = document.createElement('canvas');
+    canvas.style.width = '${CANVAS_WIDTH}px';
+    canvas.style.height = '${CANVAS_HEIGHT}px';
+    document.body.appendChild(canvas);
+    const renderer = new Renderer(canvas);
+    const notes = new NoteManager();
+    notes.loadSong(${JSON.stringify(makeSong([{ time: 0.5, key: 'C4', duration: 0.25 }]))});
+    renderer.setStandardNotation(true);
+    renderer.drawSheetMusic(
+      notes.trebleNotes,
+      notes.bassNotes,
+      0.5,
+      notes.getSongDuration(),
+      undefined,
+      { start: 0, end: 1 },
+    );
+    const y = Math.floor(renderer.sheetTrebleTop * 0.5);
+    const pixels = renderer.ctx.getImageData(
+      renderer.canvas.width - 30,
+      y - 1,
+      30,
+      3,
+    ).data;
+    const background = themeManager.canvas.bg.match(/[a-f0-9]{2}/gi).map((hex) => parseInt(hex, 16));
+    let changed = 0;
+    for (let i = 0; i < pixels.length; i += 4) {
+      if (background.some((channel, offset) => Math.abs(pixels[i + offset] - channel) > 2)) {
+        changed++;
+      }
+    }
+    return {
+      changed,
+      backingWidth: renderer.canvas.width,
+      cssWidth: renderer.width,
+    };
+  })()`  )) as { changed: number; backingWidth: number; cssWidth: number };
+
+  expect(result.backingWidth).toBe(result.cssWidth / 2);
+  expect(result.changed).toBeGreaterThan(0);
+});
+
 test('standard notation uses readable duration symbols and grand-staff spacing', async ({ page }) => {
   await page.goto('/');
 
@@ -382,6 +430,161 @@ test('sharps preserve the natural note staff position', async ({ page }) => {
   expect(result.positions['D#5']).toBe(result.positions.D5);
   expect(dSharp.y).toBe(d.y);
   expect(cSharp.y - dSharp.y).toBe(result.halfStep);
+});
+
+test('missed standard-notation notes render red at their expected position', async ({ page }) => {
+  await page.goto('/');
+
+  const result = (await runInBrowser(page, `(async () => {
+    const { Renderer } = await import('/js/game/rendering/Renderer.js');
+    const { NoteManager } = await import('/js/game/NoteManager.js');
+    const { themeManager } = await import('/js/themes/ThemeManager.js');
+    const canvas = document.createElement('canvas');
+    canvas.style.width = '${CANVAS_WIDTH}px';
+    canvas.style.height = '${CANVAS_HEIGHT}px';
+    document.body.appendChild(canvas);
+    const renderer = new Renderer(canvas);
+    renderer.width = ${CANVAS_WIDTH};
+    renderer.height = ${CANVAS_HEIGHT};
+    renderer.canvas.width = ${CANVAS_WIDTH};
+    renderer.canvas.height = ${CANVAS_HEIGHT};
+    renderer.ctx.setTransform(1, 0, 0, 1, 0, 0);
+    const song = ${JSON.stringify(makeSong([{ time: 0.3, key: 'C4', duration: 0.25 }]))};
+    const notes = new NoteManager();
+    notes.loadSong(song);
+    notes.update(-0.5, ${CANVAS_HEIGHT});
+    notes.update(0.6, ${CANVAS_HEIGHT});
+    renderer.setStandardNotation(true);
+    renderer.drawSheetMusic(
+      notes.trebleNotes,
+      notes.bassNotes,
+      0.6,
+      notes.getSongDuration(),
+      undefined,
+      { start: 0, end: 1 },
+    );
+    const position = renderer.notePixelPosition(notes.trebleNotes[0]);
+    const pixels = renderer.ctx.getImageData(0, 0, ${CANVAS_WIDTH}, ${CANVAS_HEIGHT}).data;
+    const red = themeManager.css.accentRed.match(/[a-f0-9]{2}/gi).map((hex) => parseInt(hex, 16));
+    let redPixels = 0;
+    for (let y = Math.floor(position.y - 20); y <= Math.ceil(position.y + 20); y++) {
+      for (let x = Math.floor(position.x - 20); x <= Math.ceil(position.x + 20); x++) {
+        const i = (y * ${CANVAS_WIDTH} + x) * 4;
+        if (Math.abs(pixels[i] - red[0]) < 8 && Math.abs(pixels[i + 1] - red[1]) < 8 && Math.abs(pixels[i + 2] - red[2]) < 8) {
+          redPixels++;
+        }
+      }
+    }
+    return { missed: notes.trebleNotes[0].missed, position, redPixels };
+  })()`)) as { missed: boolean; position: { x: number; y: number }; redPixels: number };
+
+  expect(result.missed).toBe(true);
+  expect(result.position).not.toBeNull();
+  expect(result.redPixels).toBeGreaterThan(0);
+});
+
+test('standard notation displays every correct and wrong played key', async ({ page }) => {
+  await page.goto('/');
+
+  const result = (await runInBrowser(page, `(async () => {
+    const { Renderer } = await import('/js/game/rendering/Renderer.js');
+    const { NoteManager } = await import('/js/game/NoteManager.js');
+    const { themeManager } = await import('/js/themes/ThemeManager.js');
+    const canvas = document.createElement('canvas');
+    canvas.style.width = '${CANVAS_WIDTH}px';
+    canvas.style.height = '${CANVAS_HEIGHT}px';
+    document.body.appendChild(canvas);
+    const renderer = new Renderer(canvas);
+    renderer.width = ${CANVAS_WIDTH};
+    renderer.height = ${CANVAS_HEIGHT};
+    renderer.canvas.width = ${CANVAS_WIDTH};
+    renderer.canvas.height = ${CANVAS_HEIGHT};
+    renderer.ctx.setTransform(1, 0, 0, 1, 0, 0);
+    const notes = new NoteManager();
+    notes.loadSong(${JSON.stringify(makeSong([{ time: 0.3, key: 'C4', duration: 0.25 }]))});
+    notes.recordPlayedNote('C4', 0.3, true);
+    notes.recordPlayedNote('D4', 0.31, false);
+    notes.recordPlayedNote('E4', 0.32, false);
+    renderer.setStandardNotation(true);
+    renderer.drawSheetMusic(
+      notes.trebleNotes,
+      notes.bassNotes,
+      0.6,
+      notes.getSongDuration(),
+      undefined,
+      { start: 0, end: 1 },
+      120,
+      undefined,
+      notes.playedNotes,
+    );
+    const pixels = renderer.ctx.getImageData(0, 0, ${CANVAS_WIDTH}, ${CANVAS_HEIGHT}).data;
+    const rgb = (color) => color.match(/[a-f0-9]{2}/gi).map((hex) => parseInt(hex, 16));
+    const colors = notes.playedNotes.map((note) => ({
+      key: note.key,
+      correct: note.correct,
+      position: renderer.notePixelPosition(note),
+      color: rgb(note.correct ? themeManager.css.accentGreen : themeManager.css.accentRed),
+    }));
+    for (const note of colors) {
+      note.pixelCount = 0;
+      for (let y = Math.floor(note.position.y - 20); y <= Math.ceil(note.position.y + 20); y++) {
+        for (let x = Math.floor(note.position.x - 20); x <= Math.ceil(note.position.x + 20); x++) {
+          const i = (y * ${CANVAS_WIDTH} + x) * 4;
+          if (note.color.every((channel, offset) => Math.abs(pixels[i + offset] - channel) < 8)) {
+            note.pixelCount++;
+          }
+        }
+      }
+    }
+    return colors;
+  })()`)) as Array<{ key: string; correct: boolean; position: { x: number; y: number }; pixelCount: number }>;
+
+  expect(result.map((note) => note.key)).toEqual(['C4', 'D4', 'E4']);
+  expect(result.map((note) => note.correct)).toEqual([true, false, false]);
+  expect(result.every((note) => note.position !== null && note.pixelCount > 0)).toBe(true);
+  expect(result[1].position.y).not.toBe(result[2].position.y);
+});
+
+test('played-key overlays expire instead of showing full history', async ({ page }) => {
+  await page.goto('/');
+
+  const result = (await runInBrowser(page, `(async () => {
+    const { Renderer } = await import('/js/game/rendering/Renderer.js');
+    const { NoteManager } = await import('/js/game/NoteManager.js');
+    const canvas = document.createElement('canvas');
+    canvas.style.width = '${CANVAS_WIDTH}px';
+    canvas.style.height = '${CANVAS_HEIGHT}px';
+    document.body.appendChild(canvas);
+    const renderer = new Renderer(canvas);
+    const notes = new NoteManager();
+    notes.loadSong(${JSON.stringify(makeSong([
+      { time: 0.5, key: 'C4', duration: 0.1 },
+      { time: 1.5, key: 'D4', duration: 0.1 },
+    ]))});
+    notes.recordPlayedNote('C4', 0.5, true);
+    notes.recordPlayedNote('D4', 1.5, true);
+    const captured = [];
+    const original = Renderer.prototype._drawSheetNote;
+    Renderer.prototype._drawSheetNote = function (note, staff, layout) {
+      if (note.correct !== undefined) captured.push(note.key);
+      return original.call(this, note, staff, layout);
+    };
+    renderer.drawSheetMusic(
+      notes.trebleNotes,
+      notes.bassNotes,
+      1.5,
+      notes.getSongDuration(),
+      undefined,
+      { start: 0, end: 2 },
+      120,
+      undefined,
+      notes.playedNotes,
+    );
+    Renderer.prototype._drawSheetNote = original;
+    return captured;
+  })()`)) as string[];
+
+  expect(result).toEqual(['D4']);
 });
 
 test('down-stem notes draw eighth-note flags on the note side', async ({ page }) => {

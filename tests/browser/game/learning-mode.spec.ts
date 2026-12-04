@@ -43,6 +43,28 @@ test.describe('Learning Mode - NoteManager', () => {
     ).toBe(null);
   });
 
+  test('standard notation does not schedule selected notes in learn mode', async ({ page }) => {
+    await page.goto('/');
+    const song = makeSong([
+      { time: 1.0, key: 'C3', duration: 0.25 },
+      { time: 1.2, key: 'D3', duration: 0.25 },
+    ]);
+    const result = await evaluateWithNoteManager(
+      page,
+      song,
+      `
+      nm.learningMode = true;
+      nm.scheduleSelectedNotesAhead = true;
+      const scheduled = [];
+      nm.onAutoPlaySchedule = (note) => scheduled.push(note.key);
+      nm.update(0.5, H);
+      nm.update(1.0, H);
+      return scheduled;
+    `,
+    );
+    expect(result).toEqual([]);
+  });
+
   test('note does not fail when time is frozen at note time', async ({ page }) => {
     await page.goto('/');
     const song = makeSong([{ time: 2.0, key: 'C3', duration: 0.25 }]);
@@ -287,6 +309,38 @@ test.describe('Learning Mode - NoteManager', () => {
     expect(result.wrongNotes).toBe(1);
   });
 
+  test('learn mode keeps every wrong played key until the next seek', async ({ page }) => {
+    await page.goto('/');
+    const song = makeSong([{ time: 2.0, key: 'C3', duration: 0.25 }]);
+    const result = await evaluateWithNoteManager(
+      page,
+      song,
+      `
+      nm.learningMode = true;
+      nm.update(1.5, H); nm.update(2.0, H);
+      nm.getEarliestWaitTime(2.0);
+      const d = nm.checkLearningHit(2.0, NOTE_TO_LANE.get('D3'));
+      nm.recordPlayedNote('D3', 2.0, !d.wrong);
+      const e = nm.checkLearningHit(2.0, NOTE_TO_LANE.get('E3'));
+      nm.recordPlayedNote('E3', 2.0, !e.wrong);
+      const beforeSeek = nm.playedNotes.map((note) => ({ key: note.key, correct: note.correct }));
+      nm.update(2.4, H);
+      const afterExpiry = nm.playedNotes.length;
+      nm.resetFromTime(2.0);
+      return { dWrong: d.wrong, eWrong: e.wrong, beforeSeek, afterExpiry, afterSeek: nm.playedNotes.length };
+    `,
+    );
+
+    expect(result.dWrong).toBe(true);
+    expect(result.eWrong).toBe(true);
+    expect(result.beforeSeek).toEqual([
+      { key: 'D3', correct: false },
+      { key: 'E3', correct: false },
+    ]);
+    expect(result.afterExpiry).toBe(0);
+    expect(result.afterSeek).toBe(0);
+  });
+
   test('non-selected, non-background notes (phantoms) do not block chord in learn mode', async ({
     page,
   }) => {
@@ -333,6 +387,70 @@ test.describe('Learning Mode - NoteManager', () => {
 });
 
 // -- freeze resume tests -----------------------------------------------------
+
+test.describe('Standard notation scheduling', () => {
+  test('a key press starts one live voice after cancelling its virtual voice', async ({ page }) => {
+    const song = makeSong([{ time: 1.0, key: 'C3', duration: 0.25 }]);
+    await bootGame(page, song);
+    const result = await page.evaluate(() => {
+      const game = (window as any)._testGame;
+      game.setStandardNotation(true);
+      game.currentTime = 1.0;
+      game.noteManager.update(1.0, game.renderer.height);
+      const note = game.noteManager.notes[0];
+      const virtualId = `auto_${note.track}_${note.time}_${note.key}`;
+      const calls: Array<{ id?: string; method: string }> = [];
+      const originalNoteOn = game._synth.noteOn.bind(game._synth);
+      const originalNoteOff = game._synth.noteOff.bind(game._synth);
+      game._synth.noteOn = (name: string, patch: unknown, id?: string, midi?: number, when?: number) => {
+        calls.push({ method: 'on', id });
+        originalNoteOn(name, patch, id, midi, when);
+      };
+      game._synth.noteOff = (id: string) => {
+        calls.push({ method: 'off', id });
+        originalNoteOff(id);
+      };
+      game._synth.noteOn(note.key, game._patchForNote(note.program, note.channel), virtualId);
+      game._handleNoteOn('C3', 'test', 100);
+      return { calls, virtualId };
+    });
+
+    expect(result.calls).toEqual([
+      { method: 'on', id: result.virtualId },
+      { method: 'off', id: result.virtualId },
+      { method: 'on' },
+    ]);
+  });
+
+  test('a played note does not fire again from the pre-scheduled voice', async ({ page }) => {
+    const song = makeSong([{ time: 1.0, key: 'C3', duration: 0.25 }]);
+    await bootGame(page, song);
+    const result = await page.evaluate(() => {
+      const game = (window as any)._testGame;
+      game.setStandardNotation(true);
+      game.noteManager.update(0.8, game.renderer.height);
+      game.currentTime = 1.0;
+      const note = game.noteManager.notes[0];
+      const id = `auto_${note.track}_${note.time}_${note.key}`;
+      game._autoScheduler.enqueue({
+        id,
+        noteName: note.key,
+        patch: game._patchForNote(note.program, note.channel),
+        when: game._synth.now() + 1,
+        durationMs: 250,
+      });
+      const before = game._autoScheduler.pending;
+      game._handleNoteOn('C3', 'test', 100);
+      const remainsQueued = game._autoScheduler._queue.some((entry: { id: string }) => entry.id === id);
+      game.backToMenu();
+      return { before, remainsQueued, played: game.noteManager.playedNotes.length };
+    });
+
+    expect(result.before).toBeGreaterThanOrEqual(1);
+    expect(result.remainsQueued).toBe(false);
+    expect(result.played).toBe(1);
+  });
+});
 
 test.describe('Learning Mode - freeze resume', () => {
   test('waiting several seconds before pressing does not jump game time forward', async ({
