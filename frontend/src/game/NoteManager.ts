@@ -44,6 +44,7 @@ const CLICK_TIME_WINDOW_RATIO = 1.5;
 export interface LearningHitOutcome {
   results: HitResult[];
   wrong: boolean;
+  accepted: boolean;
 }
 
 export interface SongNote extends Note {
@@ -71,6 +72,13 @@ export interface SongNote extends Note {
   hitOffsetMs: number;
 }
 
+export interface PlayedNote {
+  key: string;
+  time: number;
+  correct: boolean;
+  hand: HandSide;
+}
+
 export interface ActiveNoteRender {
   lane: number;
   y: number;
@@ -82,6 +90,7 @@ export interface ActiveNoteRender {
   holding: boolean;
   waiting: boolean;
   selected: boolean;
+  failing: boolean;
 }
 
 export interface HitResult {
@@ -110,6 +119,7 @@ export class NoteManager {
   activeNotes: SongNote[] = [];
   trebleNotes: SongNote[] = [];
   bassNotes: SongNote[] = [];
+  playedNotes: PlayedNote[] = [];
   onMiss: ((note: SongNote) => void) | null = null;
   onResolve: ((result: ResolveResult) => void) | null = null;
   onAutoPlayOn: ((note: SongNote) => void) | null = null;
@@ -186,6 +196,7 @@ export class NoteManager {
     this.resetLearningState();
     this.trebleNotes = [];
     this.bassNotes = [];
+    this.playedNotes = [];
     this._laneHand.clear();
     for (const note of this.notes) {
       if (!note.selected) continue;
@@ -256,6 +267,10 @@ export class NoteManager {
     if (note.selected) this._selectedResolvedCount++;
   }
 
+  recordPlayedNote(key: string, time: number, correct: boolean): void {
+    this.playedNotes.push({ key, time, correct, hand: handForKey(key) });
+  }
+
   resetLearningState(): void {
     this._learningAnchor = null;
     this._learningChordLanes.clear();
@@ -277,6 +292,7 @@ export class NoteManager {
    *  waiting on them after a forward seek. Already-played earlier notes
    *  preserve their hit/grade state. Scoring is preserved cumulatively. */
   resetFromTime(time: number): void {
+    this.playedNotes = this.playedNotes.filter((note) => note.time < time);
     for (const note of this.notes) {
       if (note.time < time) {
         // Notes before the seek target are skipped: mark them as resolved so
@@ -322,6 +338,15 @@ export class NoteManager {
    *  activates notes entering the hittable window, then prunes the active
    *  render list. */
   update(currentTime: number, height: number, loopEndCutoff: number | null = null): void {
+    let firstVisiblePress = 0;
+    while (
+      firstVisiblePress < this.playedNotes.length &&
+      this.playedNotes[firstVisiblePress].time < currentTime - 0.35
+    ) {
+      firstVisiblePress++;
+    }
+    if (firstVisiblePress > 0) this.playedNotes.splice(0, firstVisiblePress);
+
     const hitZoneY = height * HIT_ZONE_Y_RATIO;
     const lookAhead = hitZoneY / SCROLL_SPEED;
 
@@ -391,7 +416,8 @@ export class NoteManager {
   private _resolveAutoPlayNote(note: SongNote, timeDiff: number, currentTime: number): boolean {
     const waitingFrozen =
       this.learningMode && this._learningAnchor !== null && currentTime === this._learningAnchor;
-    const shouldScheduleAhead = this._isAutoPlayNote(note) || this.scheduleSelectedNotesAhead;
+    const shouldScheduleAhead =
+      this._isAutoPlayNote(note) || (this.scheduleSelectedNotesAhead && !this.learningMode);
 
     if (shouldScheduleAhead && !note.audioScheduled && !waitingFrozen && timeDiff <= AUTO_SCHEDULE_AHEAD) {
       note.audioScheduled = true;
@@ -804,7 +830,7 @@ export class NoteManager {
   ): LearningHitOutcome {
     const recoverResult = this._tryRecoverFailingNote(currentTime, lane, octaveAgnostic);
     if (recoverResult) {
-      return { results: [recoverResult], wrong: false };
+      return { results: [recoverResult], wrong: false, accepted: true };
     }
 
     const targetPitchClass = octaveAgnostic ? pitchClassForLane(lane) : '';
@@ -817,15 +843,15 @@ export class NoteManager {
     if (!hasPlayableNote) {
       if (!this._isAutoPlayLane(lane, octaveAgnostic)) {
         this.scoring.recordWrongPress();
-        return { results: [], wrong: true };
+        return { results: [], wrong: true, accepted: false };
       }
-      return { results: [], wrong: false };
+      return { results: [], wrong: false, accepted: false };
     }
     if (this._learningAnchor === null) {
       // Unreachable: hasPlayableNote already confirmed a note exists within
       // TIMING.GOOD, so _tryNormalHit will always find it.
       const result = this._tryNormalHit(currentTime, lane, octaveAgnostic, pressOffsetMs);
-      return { results: result ? [result] : [], wrong: false };
+      return { results: result ? [result] : [], wrong: false, accepted: result !== null };
     }
     const inChord = octaveAgnostic
       ? this._learningChordLanesHasPitchClass(targetPitchClass)
@@ -833,9 +859,9 @@ export class NoteManager {
     if (!inChord) {
       if (!this._isAutoPlayLane(lane, octaveAgnostic)) {
         this.scoring.recordWrongPress();
-        return { results: [], wrong: true };
+        return { results: [], wrong: true, accepted: false };
       }
-      return { results: [], wrong: false };
+      return { results: [], wrong: false, accepted: false };
     }
 
     if (
@@ -852,7 +878,7 @@ export class NoteManager {
     this._learningChordPresses.add(lane);
 
     if (this._learningChordPresses.size < this._learningChordLanes.size) {
-      return { results: [], wrong: false };
+      return { results: [], wrong: false, accepted: true };
     }
 
     const results: HitResult[] = [];
@@ -863,7 +889,7 @@ export class NoteManager {
     this._learningChordPresses.clear();
     this._learningAnchor = null;
     this._learningChordLanes.clear();
-    return { results, wrong: false };
+    return { results, wrong: false, accepted: true };
   }
 
   getSongDuration(): number {
@@ -1054,6 +1080,7 @@ export class NoteManager {
           holding: false,
           waiting: false,
           selected: false,
+          failing: false,
         });
       }
       const r = this._notePool[writeIdx];
@@ -1071,6 +1098,7 @@ export class NoteManager {
         r.holding = true;
         r.waiting = false;
         r.selected = note.selected;
+        r.failing = note.failing;
       } else {
         const timeDiff = note.time - currentTime;
         const noteHeight = Math.max(12, note.duration * SCROLL_SPEED);
@@ -1085,6 +1113,7 @@ export class NoteManager {
         r.holding = false;
         r.waiting = learningMode && timeDiff <= 0;
         r.selected = note.selected;
+        r.failing = note.failing;
       }
       writeIdx++;
     }

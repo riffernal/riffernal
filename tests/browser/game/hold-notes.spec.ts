@@ -529,6 +529,40 @@ test.describe('Hold notes', () => {
     expect(result.accuracyAfter).toBeLessThan(100);
   });
 
+  test('a press cannot score a later same-key note outside its window', async ({ page }) => {
+    await page.goto('/');
+    const song = makeSong([
+      { time: 1.0, key: 'C3', duration: 0.1 },
+      { time: 2.0, key: 'C3', duration: 0.1 },
+    ]);
+    const result = await page.evaluate(
+      async ({ song, H }) => {
+        // @ts-expect-error browser-side dynamic import
+        const { NoteManager } = await import('/js/game/NoteManager.js');
+        // @ts-expect-error browser-side dynamic import
+        const { NOTE_TO_LANE } = await import('/js/utils/notes.js');
+        const nm = new NoteManager();
+        nm.loadSong(song);
+        const lane = NOTE_TO_LANE.get('C3');
+        nm.update(0.5, H);
+        const first = nm.checkHit(1.0, lane);
+        const duplicate = nm.checkHit(1.4, lane);
+        return {
+          firstHit: nm.notes[0].hit,
+          secondHit: nm.notes[1].hit,
+          firstGrade: first?.result ?? null,
+          duplicate: duplicate !== null,
+        };
+      },
+      { song, H: CANVAS_HEIGHT },
+    );
+
+    expect(result.firstHit).toBe(true);
+    expect(result.firstGrade).toBe('PERFECT');
+    expect(result.duplicate).toBe(false);
+    expect(result.secondHit).toBe(false);
+  });
+
   test('early-buffer tap scores GOOD with penalty', async ({ page }) => {
     await page.goto('/');
     const songData = makeSong([{ time: 2.0, key: 'C3', duration: 0.25 }], 'Early Tap');

@@ -185,6 +185,8 @@ test, or the test doesn't capture it.
 
 - Always add a blank line before and after `if`, `else`, `for`, and `while` statements
 - Never leave `catch` blocks empty — at least log the error (e.g., `console.error(err)`)
+- Keep methods focused and generally under 50 lines. Refactor longer methods
+  into cohesive sub-methods to improve readability.
 - Comments must not repeat what the code already expresses. Only comment
   what the source doesn't already convey (the reasoning behind a magic
   value, a platform quirk, a non-obvious constraint). Keep them short —

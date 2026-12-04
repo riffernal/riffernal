@@ -546,6 +546,8 @@ export class Game {
       this.loop.snapshot(),
       undefined,
       this.songBpm,
+      undefined,
+      this.noteManager.playedNotes,
     );
 
     if (!this.renderer.standardNotation) {
@@ -560,7 +562,11 @@ export class Game {
           note.lane,
           note.y,
           note.height,
-          note.selected ? note.color : themeManager.canvas.backingNote,
+          note.failing
+            ? themeManager.css.accentRed
+            : note.selected
+              ? note.color
+              : themeManager.canvas.backingNote,
           note.alpha,
           combo,
           note.key,
@@ -692,6 +698,16 @@ export class Game {
   private _setupNoteCallbacks(): void {
     this.noteManager.onMiss = (note) => {
       if (shouldPlayMissedNote(note)) this._playNoteOnce(note);
+
+      if (!this.renderer.standardNotation) {
+        const keyLayout = getPianoKeyLayout(note.key, this.renderer.width, this.usedNoteRange);
+        this.renderer.spawnParticles(
+          keyLayout.x + keyLayout.width / 2,
+          this.renderer.height * HIT_ZONE_Y_RATIO,
+          themeManager.css.accentRed,
+          14,
+        );
+      }
     };
     // Background/accompaniment audio is scheduled ahead of its audible time
     // (see _scheduleAutoNote); onAutoPlayOn no longer triggers audio here.
@@ -748,26 +764,44 @@ export class Game {
     this._pressedLanes.set(lane, velocity);
     const activeNote = this.noteManager.findActiveNoteForLane(this.currentTime, lane);
 
-    if (activeNote?.selected && this.renderer.standardNotation) {
-      const scheduledId = `auto_${activeNote.track}_${activeNote.time}_${activeNote.key}`;
+    if (this.state === GameState.Playing) {
+      this._processPressedNote(noteName, lane, activeNote);
+    }
+
+    this._playPressedNote(noteName, activeNote);
+  }
+
+  private _processPressedNote(noteName: string, lane: number, activeNote: SongNote | null): void {
+    const outcome = this._resolveHit(lane);
+    if (this.renderer.standardNotation) {
+      this._cancelScheduledNotes(outcome.results, activeNote);
+    }
+    this.noteManager.recordPlayedNote(noteName, this.currentTime, outcome.correct);
+    this._spawnPerfectParticles(outcome.results);
+    this._triggerGrind(outcome.results);
+  }
+
+  private _cancelScheduledNotes(results: HitResult[], activeNote: SongNote | null): void {
+    const scheduledNotes = results.map((result) => result.note);
+    if (activeNote && !scheduledNotes.includes(activeNote)) scheduledNotes.push(activeNote);
+
+    for (const note of scheduledNotes) {
+      const scheduledId = `auto_${note.track}_${note.time}_${note.key}`;
       this._autoScheduler.cancel(scheduledId);
       this._synth.noteOff(scheduledId);
     }
-    if (!this.mainTrackMuted) {
-      const patch = activeNote
-        ? this._patchForNote(activeNote.program, activeNote.channel)
-        : this._synth.getPatch();
-      this._synth.noteOn(noteName, patch, undefined, activeNote?.rawMidi);
-    }
-
-    if (this.state === GameState.Playing) {
-      const results = this._resolveHit(lane);
-      this._spawnPerfectParticles(results);
-      this._triggerGrind(results);
-    }
   }
 
-  private _resolveHit(lane: number): HitResult[] {
+  private _playPressedNote(noteName: string, activeNote: SongNote | null): void {
+    if (this.mainTrackMuted) return;
+
+    const patch = activeNote
+      ? this._patchForNote(activeNote.program, activeNote.channel)
+      : this._synth.getPatch();
+    this._synth.noteOn(noteName, patch, undefined, activeNote?.rawMidi);
+  }
+
+  private _resolveHit(lane: number): { results: HitResult[]; correct: boolean } {
     if (this.learningMode) {
       // While frozen, game time is pinned at the note, so the offset must come
       // from real time vs the freeze anchor. Unfrozen (early) presses fall
@@ -791,7 +825,7 @@ export class Game {
         this.renderer.flashWrongKey(lane);
         this.scoreDisplay?.showFeedback('Wrong', getFeedbackColors().MISS);
       }
-      return outcome.results;
+      return { results: outcome.results, correct: outcome.accepted };
     }
     const r = this.noteManager.checkHit(this.currentTime, lane, this.octaveAgnostic);
     if (
@@ -800,7 +834,7 @@ export class Game {
     ) {
       this.scoreDisplay?.showFeedback('Wrong', getFeedbackColors().MISS);
     }
-    return r ? [r] : [];
+    return { results: r ? [r] : [], correct: r !== null };
   }
 
   private _spawnPerfectParticles(results: HitResult[]): void {

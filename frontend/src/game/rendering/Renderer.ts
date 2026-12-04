@@ -15,7 +15,7 @@ import type { PianoKeyLayout, VisibleRange } from '../../utils/notes.js';
 import { HIT_ZONE_Y_RATIO } from '../NoteManager.js';
 import { LoopDefinitionState } from '../Loop.js';
 import { PianoRenderer, INDICATOR_BAR_OFFSET } from './PianoRenderer.js';
-import type { SongNote } from '../NoteManager.js';
+import type { PlayedNote, SongNote } from '../NoteManager.js';
 import { isLowEndDevice } from '../../utils/device.js';
 import { themeManager } from '../../themes/ThemeManager.js';
 import { velocityIntensity } from '../../utils/helpers.js';
@@ -301,6 +301,18 @@ interface SheetLayout {
   staffLineSpacing: number;
   scale: number;
   beatsPerSecond: number;
+}
+
+interface SheetGeometry {
+  sheetTop: number;
+  sheetBottom: number;
+  trebleTop: number;
+  bassTop: number;
+  staffLineSpacing: number;
+  staffHeight: number;
+  clefWidth: number;
+  margin: number;
+  scale: number;
 }
 
 export class Renderer {
@@ -1058,12 +1070,13 @@ export class Renderer {
     sheetScale: number,
   ): void {
     const c = themeManager.canvas;
-    const w = this.canvas.width;
+    const w = this.width;
     const h = sheetBottom;
     this._staffCache = document.createElement('canvas');
-    this._staffCache.width = w;
-    this._staffCache.height = h;
+    this._staffCache.width = Math.max(1, Math.floor(w * PIXEL_RENDER_SCALE));
+    this._staffCache.height = Math.max(1, Math.floor(h * PIXEL_RENDER_SCALE));
     const ctx = this._staffCache.getContext('2d')!;
+    ctx.scale(PIXEL_RENDER_SCALE, PIXEL_RENDER_SCALE);
 
     ctx.fillStyle = c.bg;
     ctx.fillRect(0, sheetTop, w, sheetBottom);
@@ -1111,55 +1124,93 @@ export class Renderer {
     viewWindow?: { start: number; end: number },
     bpm = 120,
     selectedLoop?: { startTime: number; endTime: number },
+    playedNotes: readonly PlayedNote[] = [],
   ): void {
     if ((!trebleNotes.length && !bassNotes.length) || songDuration <= 0) return;
-    const ctx = this.ctx;
+
+    const geometry = this._sheetGeometry();
+    this._drawStaff(geometry);
+    const L = this._sheetLayout(geometry, currentTime, bpm, viewWindow);
+    this._drawSheetFrame(
+      L,
+      trebleNotes,
+      bassNotes,
+      geometry.trebleTop,
+      geometry.bassTop,
+      currentTime,
+      bpm,
+      loop,
+      viewWindow,
+      selectedLoop,
+      playedNotes,
+    );
+  }
+
+  private _sheetGeometry(): SheetGeometry {
     const sheetTop = SHEET_TOP_OFFSET;
     const availableHeight = this._standardNotationBottom() - sheetTop;
-    const standardScale = Math.min(
-      STANDARD_NOTATION_MAX_SCALE,
-      Math.max(0.5, availableHeight / SHEET_BASE_HEIGHT),
-    );
-    const sheetScale = this.standardNotation ? standardScale : this.sheetScale;
-    const staffLineSpacing = SHEET_STAFF_LINE_SPACING * sheetScale;
-    const staffH = 4 * staffLineSpacing;
-    const clefW = CLEF_WIDTH * sheetScale;
-    const margin = SHEET_MARGIN * sheetScale;
-
-    const renderedHeight = SHEET_BASE_HEIGHT * sheetScale;
-    const verticalOffset = this.standardNotation ? Math.max(0, (availableHeight - renderedHeight) / 2) : 0;
-    const trebleTop = sheetTop + verticalOffset + STAFF_TOP_PADDING * sheetScale;
-    const bassTop = trebleTop + staffH + STAFF_GAP * sheetScale;
-    const sheetBottom = bassTop + staffH + STAFF_BOTTOM_PADDING * sheetScale;
+    const scale = this._sheetScale(availableHeight);
+    const staffLineSpacing = SHEET_STAFF_LINE_SPACING * scale;
+    const staffHeight = 4 * staffLineSpacing;
+    const renderedHeight = SHEET_BASE_HEIGHT * scale;
+    const verticalOffset = this.standardNotation
+      ? Math.max(0, (availableHeight - renderedHeight) / 2)
+      : 0;
+    const trebleTop = sheetTop + verticalOffset + STAFF_TOP_PADDING * scale;
+    const bassTop = trebleTop + staffHeight + STAFF_GAP * scale;
+    const sheetBottom = bassTop + staffHeight + STAFF_BOTTOM_PADDING * scale;
+    const geometry = {
+      sheetTop,
+      sheetBottom,
+      trebleTop,
+      bassTop,
+      staffLineSpacing,
+      staffHeight,
+      clefWidth: CLEF_WIDTH * scale,
+      margin: SHEET_MARGIN * scale,
+      scale,
+    };
     this.sheetBottom = sheetBottom;
     this.sheetTrebleTop = trebleTop;
-    this.sheetTrebleBottom = trebleTop + staffH;
+    this.sheetTrebleBottom = trebleTop + staffHeight;
     this.sheetBassTop = bassTop;
-    this.sheetBassBottom = bassTop + staffH;
-    this._activeSheetScale = sheetScale;
+    this.sheetBassBottom = bassTop + staffHeight;
+    this._activeSheetScale = scale;
+    return geometry;
+  }
 
-    if (
+  private _drawStaff(geometry: SheetGeometry): void {
+    const { sheetTop, trebleTop, bassTop, staffLineSpacing, clefWidth, margin, sheetBottom, scale } =
+      geometry;
+    const cacheInvalid =
       !this._staffCache ||
-      this._cachedStaffScale !== sheetScale ||
+      this._cachedStaffScale !== scale ||
       this._cachedStaffWidth !== this.width ||
       this._cachedStaffTop !== sheetTop ||
-      this._cachedStaffBottom !== sheetBottom
-    ) {
+      this._cachedStaffBottom !== sheetBottom;
+    if (cacheInvalid) {
       this._renderStaffCache(
         sheetTop,
         trebleTop,
         bassTop,
         staffLineSpacing,
-        clefW,
+        clefWidth,
         margin,
         sheetBottom,
-        sheetScale,
+        scale,
       );
     }
-    ctx.drawImage(this._staffCache!, 0, 0);
+    this.ctx.drawImage(this._staffCache!, 0, 0, this.width, sheetBottom);
+  }
 
-    const barX = margin + clefW;
-    const barW = this.width - barX - margin;
+  private _sheetLayout(
+    geometry: SheetGeometry,
+    currentTime: number,
+    bpm: number,
+    viewWindow?: { start: number; end: number },
+  ): SheetLayout {
+    const barX = geometry.margin + geometry.clefWidth;
+    const barW = this.width - barX - geometry.margin;
     const viewStart = viewWindow ? viewWindow.start : currentTime - 0.5;
     const beatsVisible = this.standardNotation ? STANDARD_NOTATION_BEATS_VISIBLE : SHEET_BEATS_VISIBLE;
     const viewEnd = viewWindow ? viewWindow.end : currentTime + beatsVisible * (60 / bpm);
@@ -1167,23 +1218,44 @@ export class Renderer {
     this.sheetBarW = barW;
     this.sheetViewStart = viewStart;
     this.sheetViewEnd = viewEnd;
-
-    const L: SheetLayout = {
-      ctx,
-      sheetTop,
-      sheetBottom,
+    return {
+      ctx: this.ctx,
+      sheetTop: geometry.sheetTop,
+      sheetBottom: geometry.sheetBottom,
       barX,
       barW,
       viewStart,
       viewEnd,
-      staffLineSpacing,
-      scale: sheetScale,
+      staffLineSpacing: geometry.staffLineSpacing,
+      scale: geometry.scale,
       beatsPerSecond: bpm / 60,
     };
+  }
 
+  private _drawSheetFrame(
+    L: SheetLayout,
+    trebleNotes: SongNote[],
+    bassNotes: SongNote[],
+    trebleTop: number,
+    bassTop: number,
+    currentTime: number,
+    bpm: number,
+    loop?: {
+      chain: ReadonlyArray<{ startTime: number; endTime: number }>;
+      currentIndex: number | null;
+      draftStart: number | null;
+      draftEnd: number | null;
+      defining: LoopDefinitionState;
+    },
+    viewWindow?: { start: number; end: number },
+    selectedLoop?: { startTime: number; endTime: number },
+    playedNotes: readonly PlayedNote[] = [],
+  ): void {
+    const { ctx, sheetBottom } = L;
     this._drawBeatLines(L, bpm);
     this._drawSheetNotes(trebleNotes, trebleTop, L);
     this._drawSheetNotes(bassNotes, bassTop, L);
+    this._drawPlayedNotes(playedNotes, trebleTop, bassTop, currentTime, L);
     this._drawPlaybackCursor(L, currentTime, viewWindow);
     this._drawLoopRegion(L, loop, trebleNotes, bassNotes, selectedLoop);
 
@@ -1193,6 +1265,14 @@ export class Renderer {
     ctx.moveTo(0, sheetBottom);
     ctx.lineTo(this.width, sheetBottom);
     ctx.stroke();
+  }
+
+  private _sheetScale(availableHeight: number): number {
+    const standardScale = Math.min(
+      STANDARD_NOTATION_MAX_SCALE,
+      Math.max(0.5, availableHeight / SHEET_BASE_HEIGHT),
+    );
+    return this.standardNotation ? standardScale : this.sheetScale;
   }
 
   private _drawBeatLines(L: SheetLayout, bpm: number): void {
@@ -1320,72 +1400,132 @@ export class Renderer {
     ctx.fill();
   }
 
-  private _drawSheetNote(note: SongNote, staffTop: number, L: SheetLayout): void {
+  private _sheetNoteColor(note: Pick<SongNote, 'key' | 'hit' | 'missed' | 'failing' | 'selected'> & { correct?: boolean }): string {
     const c = themeManager.canvas;
-    const { ctx, barX, barW, viewStart, viewEnd, staffLineSpacing, scale } = L;
-    const pos = sheetNotePosition(note);
-    if (pos === undefined) return;
-    const noteY = staffTop + (8 - pos) * (staffLineSpacing / 2);
+    if (note.missed || note.failing) return themeManager.css.accentRed;
+    if (note.correct) return themeManager.css.accentGreen;
+    if (note.hit) return c.hitNote;
+    return note.selected ? handColor(note.key) : c.backingNote;
+  }
 
-    const x = barX + ((note.time - viewStart) / (viewEnd - viewStart)) * barW;
-    const r = SHEET_NOTE_RADIUS * scale;
-    const duration = this._sheetDuration(note.duration, L.beatsPerSecond);
-    const color = note.hit ? c.hitNote : note.selected ? handColor(note.key) : c.backingNote;
-    ctx.fillStyle = color;
-    ctx.strokeStyle = color;
-    this._drawLedgerLines(ctx, x, noteY, staffTop, staffLineSpacing, color);
-
+  private _drawSheetNotehead(
+    ctx: CanvasRenderingContext2D,
+    x: number,
+    y: number,
+    radius: number,
+    scale: number,
+    hollow: boolean,
+  ): void {
     ctx.save();
-    ctx.translate(x, noteY);
+    ctx.translate(x, y);
     ctx.rotate(-0.32);
     ctx.beginPath();
-    ctx.ellipse(0, 0, r * 1.15, r * 0.68, 0, 0, Math.PI * 2);
+    ctx.ellipse(0, 0, radius * 1.15, radius * 0.68, 0, 0, Math.PI * 2);
 
-    if (duration.hollow || duration.whole) {
+    if (hollow) {
       ctx.lineWidth = Math.max(1.5, scale);
       ctx.stroke();
     } else {
       ctx.fill();
     }
+
     ctx.restore();
+  }
+
+  private _drawSheetSharp(
+    ctx: CanvasRenderingContext2D,
+    x: number,
+    y: number,
+    radius: number,
+    staffLineSpacing: number,
+    scale: number,
+  ): void {
+    const sharpX = x - radius * 2.6;
+    const sharpHeight = staffLineSpacing * 1.4;
+    const sharpWidth = radius * 0.9;
+    ctx.lineWidth = Math.max(1.5, scale * 0.8);
+    ctx.beginPath();
+    ctx.moveTo(sharpX - sharpWidth / 2, y - sharpHeight / 2);
+    ctx.lineTo(sharpX - sharpWidth / 2, y + sharpHeight / 2);
+    ctx.moveTo(sharpX + sharpWidth / 2, y - sharpHeight / 2);
+    ctx.lineTo(sharpX + sharpWidth / 2, y + sharpHeight / 2);
+    ctx.moveTo(sharpX - sharpWidth, y - sharpHeight * 0.12);
+    ctx.lineTo(sharpX + sharpWidth, y - sharpHeight * 0.26);
+    ctx.moveTo(sharpX - sharpWidth, y + sharpHeight * 0.26);
+    ctx.lineTo(sharpX + sharpWidth, y + sharpHeight * 0.12);
+    ctx.stroke();
+  }
+
+  private _drawSheetStem(
+    ctx: CanvasRenderingContext2D,
+    x: number,
+    y: number,
+    position: number,
+    radius: number,
+    staffLineSpacing: number,
+    scale: number,
+    flags: number,
+  ): void {
+    const stemUp = position <= 3;
+    const stemDir = stemUp ? -1 : 1;
+    const stemX = stemUp ? x + radius * 0.95 : x - radius * 0.95;
+    const stemEndY = y + stemDir * staffLineSpacing * 2.5;
+    ctx.lineWidth = Math.max(1, scale);
+    ctx.beginPath();
+    ctx.moveTo(stemX, y);
+    ctx.lineTo(stemX, stemEndY);
+    ctx.stroke();
+
+    for (let i = 0; i < flags; i++) {
+      this._drawSheetFlag(ctx, stemX, stemEndY, stemDir, scale, i);
+    }
+  }
+
+  private _drawSheetDot(
+    ctx: CanvasRenderingContext2D,
+    x: number,
+    y: number,
+    radius: number,
+    staffLineSpacing: number,
+    scale: number,
+  ): void {
+    ctx.beginPath();
+    ctx.arc(x + radius * 2.1, y - staffLineSpacing * 0.45, Math.max(1.5, scale * 1.2), 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  private _drawSheetNote(
+    note: Pick<SongNote, 'key' | 'hand' | 'time' | 'duration' | 'hit' | 'missed' | 'failing' | 'selected'> & {
+      correct?: boolean;
+    },
+    staffTop: number,
+    L: SheetLayout,
+  ): void {
+    const { ctx, barX, barW, viewStart, viewEnd, staffLineSpacing, scale } = L;
+    const position = sheetNotePosition(note);
+    if (position === undefined) return;
+
+    const x = barX + ((note.time - viewStart) / (viewEnd - viewStart)) * barW;
+    const y = staffTop + (8 - position) * (staffLineSpacing / 2);
+    const radius = SHEET_NOTE_RADIUS * scale;
+    const duration = this._sheetDuration(note.duration, L.beatsPerSecond);
+    const color = this._sheetNoteColor(note);
+    ctx.fillStyle = color;
+    ctx.strokeStyle = color;
+
+    this._drawLedgerLines(ctx, x, y, staffTop, staffLineSpacing, color);
+    this._drawSheetNotehead(ctx, x, y, radius, scale, duration.hollow || duration.whole);
 
     if (note.key.includes('#')) {
-      const sharpX = x - r * 2.6;
-      const sharpHeight = staffLineSpacing * 1.4;
-      const sharpWidth = r * 0.9;
-      ctx.lineWidth = Math.max(1.5, scale * 0.8);
-      ctx.beginPath();
-      ctx.moveTo(sharpX - sharpWidth / 2, noteY - sharpHeight / 2);
-      ctx.lineTo(sharpX - sharpWidth / 2, noteY + sharpHeight / 2);
-      ctx.moveTo(sharpX + sharpWidth / 2, noteY - sharpHeight / 2);
-      ctx.lineTo(sharpX + sharpWidth / 2, noteY + sharpHeight / 2);
-      ctx.moveTo(sharpX - sharpWidth, noteY - sharpHeight * 0.12);
-      ctx.lineTo(sharpX + sharpWidth, noteY - sharpHeight * 0.26);
-      ctx.moveTo(sharpX - sharpWidth, noteY + sharpHeight * 0.26);
-      ctx.lineTo(sharpX + sharpWidth, noteY + sharpHeight * 0.12);
-      ctx.stroke();
+      this._drawSheetSharp(ctx, x, y, radius, staffLineSpacing, scale);
     }
 
     if (!duration.whole) {
-      const stemUp = pos <= 3;
-      const stemDir = stemUp ? -1 : 1;
-      const stemX = stemUp ? x + r * 0.95 : x - r * 0.95;
-      const stemEndY = noteY + stemDir * staffLineSpacing * 2.5;
-      ctx.lineWidth = Math.max(1, scale);
-      ctx.beginPath();
-      ctx.moveTo(stemX, noteY);
-      ctx.lineTo(stemX, stemEndY);
-      ctx.stroke();
-
-      for (let i = 0; i < duration.flags; i++) {
-        this._drawSheetFlag(ctx, stemX, stemEndY, stemDir, scale, i);
-      }
+      this._drawSheetStem(ctx, x, y, position, radius, staffLineSpacing, scale, duration.flags);
     }
 
     if (duration.dotted) {
-      ctx.beginPath();
-      ctx.arc(x + r * 2.1, noteY - staffLineSpacing * 0.45, Math.max(1.5, scale * 1.2), 0, Math.PI * 2);
-      ctx.fill();
+      this._drawSheetDot(ctx, x, y, radius, staffLineSpacing, scale);
     }
   }
 
@@ -1395,6 +1535,32 @@ export class Renderer {
       const note = notes[i];
       if (note.time > L.viewEnd) break;
       this._drawSheetNote(note, staffTop, L);
+    }
+  }
+
+  private _drawPlayedNotes(
+    notes: readonly PlayedNote[],
+    trebleTop: number,
+    bassTop: number,
+    currentTime: number,
+    L: SheetLayout,
+  ): void {
+    for (const note of notes) {
+      if (note.time < currentTime - 0.35 || note.time > currentTime) continue;
+      if (note.time < L.viewStart || note.time > L.viewEnd) continue;
+      this._drawSheetNote(
+        {
+          ...note,
+          duration: 0.125,
+          correct: note.correct,
+          hit: false,
+          missed: !note.correct,
+          failing: !note.correct,
+          selected: true,
+        },
+        note.hand === HandSide.Left ? bassTop : trebleTop,
+        L,
+      );
     }
   }
 
