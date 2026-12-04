@@ -1,10 +1,44 @@
 import { test, expect } from 'bun:test';
 import {
+  CLEF_TYPES,
+  HandSide,
   NOTE_NAMES,
+  clefForNote,
   getPianoKeyLayout,
   getVisibleRange,
+  groupNotesByClef,
   snapRangeToWhiteKeys,
+  staffPositionForNote,
 } from '../../../../frontend/src/utils/notes.ts';
+
+test('pitch staff assignment follows the grand-staff split', () => {
+  expect(clefForNote({ key: 'B3', hand: HandSide.Right }, 'pitch')).toBe(CLEF_TYPES.BASS);
+  expect(clefForNote({ key: 'C4', hand: HandSide.Left }, 'pitch')).toBe(CLEF_TYPES.TREBLE);
+});
+
+test('hand staff assignment preserves crossover ownership', () => {
+  expect(clefForNote({ key: 'C4', hand: HandSide.Left }, 'hand')).toBe(CLEF_TYPES.BASS);
+  expect(clefForNote({ key: 'B3', hand: HandSide.Right }, 'hand')).toBe(CLEF_TYPES.TREBLE);
+});
+
+test('staff positions use the selected clef', () => {
+  expect(staffPositionForNote({ key: 'C4', hand: HandSide.Left }, 'hand')).toBe(10);
+  expect(staffPositionForNote({ key: 'C4', hand: HandSide.Left }, 'pitch')).toBe(-2);
+});
+
+test('clef groups remain chronological after hand buckets are merged', () => {
+  const notes = [
+    { key: 'D#5', hand: HandSide.Right, time: 40.1438 },
+    { key: 'F4', hand: HandSide.Right, time: 40.5 },
+    { key: 'D4', hand: HandSide.Left, time: 40.1438 },
+    { key: 'B3', hand: HandSide.Left, time: 39.9 },
+  ];
+  const grouped = groupNotesByClef(notes, 'pitch');
+
+  expect(grouped.bass.map((note) => note.time)).toEqual([39.9]);
+  expect(grouped.treble.map((note) => note.time)).toEqual([40.1438, 40.1438, 40.5]);
+  expect(grouped.treble.slice(0, 2).map((note) => note.key).sort()).toEqual(['D#5', 'D4']);
+});
 
 test('snapRangeToWhiteKeys expands black-key boundaries to their white neighbors', () => {
   expect(snapRangeToWhiteKeys({ minNoteIdx: 16, maxNoteIdx: 73 })).toEqual({
