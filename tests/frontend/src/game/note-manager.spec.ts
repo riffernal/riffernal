@@ -49,6 +49,60 @@ test('schedules player notes ahead for standard notation', () => {
   expect(scheduled.map((note) => note.time)).toEqual([1]);
 });
 
+// -- played-note feedback -----------------------------------------------------
+
+test('played notes accumulate into a chord within the chord window', () => {
+  const nm = new NoteManager();
+  nm.recordPlayedNote('C4', 1, true, 1000);
+  nm.recordPlayedNote('E4', 1.1, true, 1100);
+  nm.recordPlayedNote('G4', 1.19, false, 1190);
+
+  expect(nm.playedNotes.map((note) => ({ key: note.key, correct: note.correct }))).toEqual([
+    { key: 'C4', correct: true },
+    { key: 'E4', correct: true },
+    { key: 'G4', correct: false },
+  ]);
+});
+
+test('a new chord replaces the previous chord for the same hand', () => {
+  const nm = new NoteManager();
+  nm.recordPlayedNote('C4', 1, true, 1000);
+  nm.recordPlayedNote('E4', 1.1, true, 1100);
+  nm.recordPlayedNote('D4', 1.31, false, 1210);
+
+  expect(nm.playedNotes.map((note) => note.key)).toEqual(['D4']);
+});
+
+test('played-note chords are retained independently for each hand', () => {
+  const nm = new NoteManager();
+  nm.recordPlayedNote('C3', 1, true, 1000);
+  nm.recordPlayedNote('C4', 1.05, true, 1050);
+  nm.recordPlayedNote('E3', 1.1, false, 1100);
+  nm.recordPlayedNote('E4', 1.15, true, 1150);
+  nm.recordPlayedNote('G4', 1.5, true, 1500);
+
+  expect(nm.playedNotes.map((note) => note.key)).toEqual(['C3', 'E3', 'G4']);
+});
+
+test('frozen game time still starts a new chord after the real-time window', () => {
+  const nm = new NoteManager();
+  nm.recordPlayedNote('D3', 2, false, 1000);
+  nm.recordPlayedNote('E3', 2, false, 1300);
+
+  expect(nm.playedNotes.map((note) => note.key)).toEqual(['E3']);
+});
+
+test('seeking clears played-note chords', () => {
+  const nm = new NoteManager();
+  load(nm, [{ time: 2, key: 'C4', duration: 0.25 }]);
+  nm.recordPlayedNote('C3', 1, true);
+  nm.recordPlayedNote('C4', 2, true);
+
+  nm.resetFromTime(2);
+
+  expect(nm.playedNotes).toEqual([]);
+});
+
 // -- hit timing ---------------------------------------------------------------
 
 test('early press records a negative offset', () => {

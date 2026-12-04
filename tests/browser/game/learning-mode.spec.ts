@@ -309,7 +309,7 @@ test.describe('Learning Mode - NoteManager', () => {
     expect(result.wrongNotes).toBe(1);
   });
 
-  test('learn mode keeps every wrong played key until the next seek', async ({ page }) => {
+  test('learn mode keeps only the latest wrong chord until the next seek', async ({ page }) => {
     await page.goto('/');
     const song = makeSong([{ time: 2.0, key: 'C3', duration: 0.25 }]);
     const result = await evaluateWithNoteManager(
@@ -320,9 +320,9 @@ test.describe('Learning Mode - NoteManager', () => {
       nm.update(1.5, H); nm.update(2.0, H);
       nm.getEarliestWaitTime(2.0);
       const d = nm.checkLearningHit(2.0, NOTE_TO_LANE.get('D3'));
-      nm.recordPlayedNote('D3', 2.0, !d.wrong);
+      nm.recordPlayedNote('D3', 2.0, !d.wrong, 1000);
       const e = nm.checkLearningHit(2.0, NOTE_TO_LANE.get('E3'));
-      nm.recordPlayedNote('E3', 2.0, !e.wrong);
+      nm.recordPlayedNote('E3', 2.0, !e.wrong, 1300);
       const beforeSeek = nm.playedNotes.map((note) => ({ key: note.key, correct: note.correct }));
       nm.update(2.4, H);
       const afterExpiry = nm.playedNotes.length;
@@ -333,11 +333,8 @@ test.describe('Learning Mode - NoteManager', () => {
 
     expect(result.dWrong).toBe(true);
     expect(result.eWrong).toBe(true);
-    expect(result.beforeSeek).toEqual([
-      { key: 'D3', correct: false },
-      { key: 'E3', correct: false },
-    ]);
-    expect(result.afterExpiry).toBe(0);
+    expect(result.beforeSeek).toEqual([{ key: 'E3', correct: false }]);
+    expect(result.afterExpiry).toBe(1);
     expect(result.afterSeek).toBe(0);
   });
 

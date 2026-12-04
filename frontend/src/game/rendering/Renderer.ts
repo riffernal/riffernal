@@ -1255,7 +1255,7 @@ export class Renderer {
     this._drawBeatLines(L, bpm);
     this._drawSheetNotes(trebleNotes, trebleTop, L);
     this._drawSheetNotes(bassNotes, bassTop, L);
-    this._drawPlayedNotes(playedNotes, trebleTop, bassTop, currentTime, L);
+    this._drawPlayedNotes(playedNotes, trebleTop, bassTop, L);
     this._drawPlaybackCursor(L, currentTime, viewWindow);
     this._drawLoopRegion(L, loop, trebleNotes, bassNotes, selectedLoop);
 
@@ -1542,11 +1542,9 @@ export class Renderer {
     notes: readonly PlayedNote[],
     trebleTop: number,
     bassTop: number,
-    currentTime: number,
     L: SheetLayout,
   ): void {
     for (const note of notes) {
-      if (note.time < currentTime - 0.35 || note.time > currentTime) continue;
       if (note.time < L.viewStart || note.time > L.viewEnd) continue;
       this._drawSheetNote(
         {

@@ -134,6 +134,7 @@ export class NoteManager {
   private _learningChordLanes = new Set<number>();
   private _learningChordPresses = new Set<number>();
   private _learningChordFirstPressRealTime = 0;
+  private _playedChordStarts = new Map<HandSide, number>();
   private _laneHand = new Map<number, HandSide>();
   backgroundTracks = new Set<number>();
   private _notePool: ActiveNoteRender[] = [];
@@ -197,6 +198,7 @@ export class NoteManager {
     this.trebleNotes = [];
     this.bassNotes = [];
     this.playedNotes = [];
+    this._playedChordStarts.clear();
     this._laneHand.clear();
     for (const note of this.notes) {
       if (!note.selected) continue;
@@ -267,8 +269,23 @@ export class NoteManager {
     if (note.selected) this._selectedResolvedCount++;
   }
 
-  recordPlayedNote(key: string, time: number, correct: boolean): void {
-    this.playedNotes.push({ key, time, correct, hand: handForKey(key) });
+  recordPlayedNote(
+    key: string,
+    time: number,
+    correct: boolean,
+    realTime: number = performance.now(),
+  ): void {
+    const hand = handForKey(key);
+    const chordStart = this._playedChordStarts.get(hand);
+    const continuesChord =
+      chordStart !== undefined && realTime - chordStart <= LEARNING_CHORD_WINDOW;
+
+    if (!continuesChord) {
+      this.playedNotes = this.playedNotes.filter((note) => note.hand !== hand);
+      this._playedChordStarts.set(hand, realTime);
+    }
+
+    this.playedNotes.push({ key, time, correct, hand });
   }
 
   resetLearningState(): void {
@@ -292,7 +309,9 @@ export class NoteManager {
    *  waiting on them after a forward seek. Already-played earlier notes
    *  preserve their hit/grade state. Scoring is preserved cumulatively. */
   resetFromTime(time: number): void {
-    this.playedNotes = this.playedNotes.filter((note) => note.time < time);
+    this.playedNotes = [];
+    this._playedChordStarts.clear();
+
     for (const note of this.notes) {
       if (note.time < time) {
         // Notes before the seek target are skipped: mark them as resolved so
@@ -338,15 +357,6 @@ export class NoteManager {
    *  activates notes entering the hittable window, then prunes the active
    *  render list. */
   update(currentTime: number, height: number, loopEndCutoff: number | null = null): void {
-    let firstVisiblePress = 0;
-    while (
-      firstVisiblePress < this.playedNotes.length &&
-      this.playedNotes[firstVisiblePress].time < currentTime - 0.35
-    ) {
-      firstVisiblePress++;
-    }
-    if (firstVisiblePress > 0) this.playedNotes.splice(0, firstVisiblePress);
-
     const hitZoneY = height * HIT_ZONE_Y_RATIO;
     const lookAhead = hitZoneY / SCROLL_SPEED;
 
