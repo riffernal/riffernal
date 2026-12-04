@@ -483,7 +483,7 @@ test('missed standard-notation notes render red at their expected position', asy
   expect(result.redPixels).toBeGreaterThan(0);
 });
 
-test('standard notation displays every correct and wrong played key', async ({ page }) => {
+test('standard notation displays only the latest played chord per hand', async ({ page }) => {
   await page.goto('/');
 
   const result = (await runInBrowser(page, `(async () => {
@@ -502,9 +502,11 @@ test('standard notation displays every correct and wrong played key', async ({ p
     renderer.ctx.setTransform(1, 0, 0, 1, 0, 0);
     const notes = new NoteManager();
     notes.loadSong(${JSON.stringify(makeSong([{ time: 0.3, key: 'C4', duration: 0.25 }]))});
-    notes.recordPlayedNote('C4', 0.3, true);
-    notes.recordPlayedNote('D4', 0.31, false);
-    notes.recordPlayedNote('E4', 0.32, false);
+    notes.recordPlayedNote('C3', 0.2, true, 1000);
+    notes.recordPlayedNote('C4', 0.3, true, 1100);
+    notes.recordPlayedNote('D4', 0.31, false, 1110);
+    notes.recordPlayedNote('E4', 0.7, false, 1400);
+    notes.recordPlayedNote('G4', 0.75, true, 1450);
     renderer.setStandardNotation(true);
     renderer.drawSheetMusic(
       notes.trebleNotes,
@@ -539,13 +541,13 @@ test('standard notation displays every correct and wrong played key', async ({ p
     return colors;
   })()`)) as Array<{ key: string; correct: boolean; position: { x: number; y: number }; pixelCount: number }>;
 
-  expect(result.map((note) => note.key)).toEqual(['C4', 'D4', 'E4']);
-  expect(result.map((note) => note.correct)).toEqual([true, false, false]);
+  expect(result.map((note) => note.key)).toEqual(['C3', 'E4', 'G4']);
+  expect(result.map((note) => note.correct)).toEqual([true, false, true]);
   expect(result.every((note) => note.position !== null && note.pixelCount > 0)).toBe(true);
   expect(result[1].position.y).not.toBe(result[2].position.y);
 });
 
-test('played-key overlays expire instead of showing full history', async ({ page }) => {
+test('played-key overlays retain the latest chord without a time-based expiry', async ({ page }) => {
   await page.goto('/');
 
   const result = (await runInBrowser(page, `(async () => {
@@ -559,10 +561,12 @@ test('played-key overlays expire instead of showing full history', async ({ page
     const notes = new NoteManager();
     notes.loadSong(${JSON.stringify(makeSong([
       { time: 0.5, key: 'C4', duration: 0.1 },
+      { time: 0.5, key: 'E4', duration: 0.1 },
       { time: 1.5, key: 'D4', duration: 0.1 },
     ]))});
-    notes.recordPlayedNote('C4', 0.5, true);
-    notes.recordPlayedNote('D4', 1.5, true);
+    notes.recordPlayedNote('C4', 0.5, true, 1000);
+    notes.recordPlayedNote('E4', 0.6, true, 1100);
+    notes.recordPlayedNote('D4', 1.5, true, 1500);
     const captured = [];
     const original = Renderer.prototype._drawSheetNote;
     Renderer.prototype._drawSheetNote = function (note, staff, layout) {
@@ -572,7 +576,7 @@ test('played-key overlays expire instead of showing full history', async ({ page
     renderer.drawSheetMusic(
       notes.trebleNotes,
       notes.bassNotes,
-      1.5,
+      2.5,
       notes.getSongDuration(),
       undefined,
       { start: 0, end: 2 },
