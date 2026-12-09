@@ -1013,6 +1013,20 @@ export class NoteManager {
     return last >= 0 ? Math.max(end, this._noteEndMax[last]) : end;
   }
 
+  /** True when a player note starting at or before `time` has not been
+   *  engaged yet. Resolved, holding, and failing notes count as settled,
+   *  so a loop can advance while its last note is sustaining. */
+  hasPendingPlayerNoteAtOrBefore(time: number): boolean {
+    for (let i = this._nextNoteIndex; i < this.notes.length; i++) {
+      const note = this.notes[i];
+      if (note.time > time) break;
+      if (!this._isPlayerNote(note)) continue;
+      if (note.resolved || note.holding || note.failing || note.hit) continue;
+      return true;
+    }
+    return false;
+  }
+
   /** Find the note closest to a click position in pixel space.
    *  Uses the renderer's coordinate mapping to compute 2D distance.
    *  Returns null if no note is within `maxRadius` pixels. */
