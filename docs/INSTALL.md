@@ -183,9 +183,22 @@ end to end.
 
 ### Update
 
-When a new riffernal version lands on GitHub, pull it in and restart. The
-database is never touched by this — `data/` is gitignored — and schema
-migrations apply automatically on the next boot:
+When a new riffernal version lands on GitHub, the checkout's `update.sh`
+performs the whole update on the VPS (run it as root from the checkout):
+
+```bash
+cd /opt/riffernal
+sudo ./update.sh
+```
+
+It snapshots the database to `backups/` first, pulls the latest `master`
+fast-forward-only, installs dependencies, rebuilds, restarts the systemd
+service, and waits for `/api/status` to report ok. If the health check fails
+it exits non-zero and prints the rollback command. `--skip-backup` skips the
+snapshot; override `BUN` or `RIFFERNAL_SERVICE` if your Bun path or unit name
+differs.
+
+The equivalent manual steps, if you prefer:
 
 ```bash
 cd /opt/riffernal
@@ -197,8 +210,10 @@ systemctl restart riffernal
 curl -s https://$DOMAIN/api/status
 ```
 
-If the new version misbehaves, go back in three steps: check out the previous
-commit (`git log --oneline -5` to find it), `bun run build` again, restart.
+Either way the database is never touched — `data/` is gitignored — and schema
+migrations apply automatically on the next boot. If the new version
+misbehaves, go back in three steps: check out the previous commit (`git log
+--oneline -5` to find it), `bun run build` again, restart.
 
 ## Backup & restore
 
