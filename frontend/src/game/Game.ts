@@ -46,7 +46,7 @@ import type { ScoreDisplay } from '../ui/play/ScoreDisplay.js';
 import { LoopScoreToast } from '../ui/play/LoopScoreToast.js';
 import type { Song } from '../utils/MidiParser.js';
 import { PlayMode } from '../api/SongApi.js';
-import { LoopService, type SavedLoop, type LoopUpdates } from './LoopService.js';
+import { LoopService, type LoopUpdates } from './LoopService.js';
 import { ResultsScreen } from './rendering/ResultsScreen.js';
 import type { NavAction } from '../ui/navFocus.js';
 import { themeManager } from '../themes/ThemeManager.js';
@@ -73,9 +73,20 @@ function getFeedbackColors(): Record<NoteGrade | 'MISS', string> {
 
 const COUNTDOWN_SECONDS = 1.5;
 const RESULTS_DELAY_SECONDS = 1;
-/** Pre-roll buffer applied at game start and between chained loops, so
- *  the player has a moment to prepare before notes activate. Matches the
- *  fresh-game countdown for visual consistency. */
+/** Chained loops whose next start is farther than this after the current
+ *  loop's end get a pre-roll; closer loops play back to back. */
+const LOOP_GAP_THRESHOLD_SECONDS = 5;
+/** Pre-roll lead-in before a chained loop that follows a long gap. */
+const LOOP_GAP_PRE_ROLL_SECONDS = 2;
+
+/** A forward gap between chained loops short enough that song time should
+ *  run through it naturally, exactly as it would in play mode. */
+function isContinuousLoopGap(chainLength: number, forwardGap: number): boolean {
+  return chainLength > 1 && forwardGap >= 0 && forwardGap <= LOOP_GAP_THRESHOLD_SECONDS;
+}
+/** Pre-roll buffer applied when a loop starts playback (game start, retry,
+ *  or re-engaging the chain), so the player has a moment to prepare before
+ *  notes activate. Matches the fresh-game countdown for visual consistency. */
 const LOOP_TRANSITION_SECONDS = COUNTDOWN_SECONDS;
 
 export class Game {
@@ -108,8 +119,8 @@ export class Game {
   /** Fired (debounced externally) when the user changes the in-game Tracks
    *  panel state for the current song, so main.ts can persist it. */
   onTrackPreferencesChange: ((song: Song) => void) | null = null;
-  /** Fired after the playback chain has advanced to another loop (wrap
-   *  or gap jump), so the UI can refresh the loop status display. */
+  /** Fired after the playback chain has advanced to another loop, so the
+   *  UI can refresh the loop status display. */
   onLoopAdvanced: (() => void) | null = null;
   onLoopScore: ((score: number) => void) | null = null;
   readonly loop = new LoopService();
@@ -476,30 +487,41 @@ export class Game {
     const idx = this.loop.currentIndex;
     if (chain.length === 0 || idx === null || idx >= chain.length) return;
     const current = chain[idx];
+    const next = chain[(idx + 1) % chain.length];
+    const forwardGap = next.startTime - current.endTime;
+
+    if (isContinuousLoopGap(chain.length, forwardGap)) {
+      // Keep song time flowing through the gap like normal play. Advance at
+      // the loop's end marker, but only once notes that start in the loop
+      // have been engaged, so a held tail can still be released naturally.
+      if (!(this.currentTime >= current.endTime)) return;
+      if (this.noteManager.hasPendingPlayerNoteAtOrBefore(current.endTime)) return;
+      this._advanceToNextLoop();
+      return;
+    }
+
     const effectiveEnd = this.noteManager.getLoopEffectiveEnd(current.endTime);
     if (!(this.currentTime >= effectiveEnd)) return;
 
-    this._advanceToNextLoop(current);
+    this._advanceToNextLoop();
   }
 
-  /** Advance the engaged chain to its next loop (wraps to 0 at the end),
-   *  then seek there: with a pre-roll buffer when the chain jumps to a
-   *  new region (a forward gap after the current loop, or a wrap-around
-   *  to an earlier one), seamlessly otherwise (adjacent loops, or a
-   *  single loop wrapping back to itself). */
-  private _advanceToNextLoop(current: SavedLoop): void {
+  /** Advance the engaged chain to its next loop (wraps to 0 at the end).
+   *  Short forward gaps keep running at play-mode timing; long gaps seek
+   *  with a LOOP_GAP_PRE_ROLL_SECONDS lead-in, and backward wraps seek
+   *  straight to the next loop's start. */
+  private _advanceToNextLoop(): void {
     this._bankLoopScore();
-    const prevIndex = this.loop.currentIndex;
     this.noteManager.scoring.resetCombo();
+    const current = this.loop.current;
+    const chain = this.loop.chain;
     const next = this.loop.advance();
     if (!next) return;
 
-    const sameLoop = prevIndex !== null && this.loop.currentIndex === prevIndex;
-    const wrappedAround = !sameLoop && this.loop.currentIndex! < prevIndex!;
-    const hasGap = wrappedAround || (!sameLoop && next.startTime > current.endTime);
-    if (hasGap) {
-      this._seekWithBuffer(next.startTime, LOOP_TRANSITION_SECONDS);
-    } else {
+    const gap = current ? next.startTime - current.endTime : 0;
+    if (gap > LOOP_GAP_THRESHOLD_SECONDS) {
+      this._seekWithBuffer(next.startTime, LOOP_GAP_PRE_ROLL_SECONDS);
+    } else if (!isContinuousLoopGap(chain.length, gap)) {
       this.seekTo(next.startTime);
     }
     this.onLoopAdvanced?.();
