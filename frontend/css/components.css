@@ -72,6 +72,16 @@
   border-bottom-color: var(--accent-red);
 }
 
+.app-version {
+  color: var(--text-secondary);
+  font-family: var(--font-ui);
+  font-size: var(--fs-smallest);
+  letter-spacing: 0.1em;
+  opacity: 0.5;
+  user-select: none;
+  white-space: nowrap;
+}
+
 .btn-icon {
   background: none;
   border: 1px solid var(--border-medium);

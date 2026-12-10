@@ -19,6 +19,7 @@ import { SheetView } from './ui/sheet/SheetView.js';
 import { ResultButtons } from './ui/play/ResultButtons.js';
 import { GameControls } from './ui/play/GameControls.js';
 import { HomeScreen } from './ui/home/HomeScreen.js';
+import { applyAppVersion } from './ui/AppVersion.js';
 import { setupHoverCursor } from './ui/play/HoverCursor.js';
 import { PracticeHand } from './utils/notes.js';
 import type { Song } from './utils/MidiParser.js';
@@ -145,6 +146,7 @@ async function handleDeleteAccount(): Promise<void> {
 async function init(): Promise<void> {
   themeManager.init();
   installUserGestureTracking();
+  applyAppVersion();
 
   // Admin-only UI gates on the server's verdict for this session; refresh
   // before anything that renders song rows.
