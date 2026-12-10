@@ -1,5 +1,6 @@
 import { playMenuSound } from '../../audio/MenuSounds.js';
 import { checkSetup, setupAdmin, register, login, type AuthUser } from '../../api/AuthApi.js';
+import { applyAppVersion } from '../AppVersion.js';
 
 export interface AuthScreenOptions {
   onAuth: (user: AuthUser) => void;
@@ -138,6 +139,7 @@ export class AuthScreen {
         <div class="auth-legal">
           <a class="btn-link" href="/terms.html">Terms</a>
           <a class="btn-link" href="/privacy.html">Privacy</a>
+          <span class="app-version" data-app-version></span>
         </div>
       </div>
     `;
@@ -145,6 +147,7 @@ export class AuthScreen {
     this._errorEl = document.getElementById('auth-error');
     this._wireEvents();
     this._restoreGithubLink();
+    applyAppVersion();
   }
 
   /** Each render replaces the screen's children; the static corner link from

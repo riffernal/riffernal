@@ -34,6 +34,7 @@
     "start": "bun run scripts/serve.ts",
     "start:http": "bun run scripts/serve.ts --http",
     "build": "bun run scripts/build.ts",
+    "version:bump": "bun run scripts/bump-version.ts",
     "logo": "bun run scripts/generate-logo.ts",
     "test": "bun x playwright test",
     "test:ui": "bun x playwright test --ui",

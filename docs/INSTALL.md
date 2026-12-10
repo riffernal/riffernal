@@ -173,7 +173,7 @@ DOMAIN=example.com   # your registered domain, on Cloudflare
 ### Verify
 
 ```bash
-curl -s https://$DOMAIN/api/status   # {"status":"ok","db":"ok"}
+curl -s https://$DOMAIN/api/status   # {"status":"ok","db":"ok","version":"0.1.1"}
 systemctl is-active riffernal
 ```
 
@@ -193,10 +193,14 @@ sudo ./update.sh
 
 It snapshots the database to `backups/` first, pulls the latest `master`
 fast-forward-only, installs dependencies, rebuilds, restarts the systemd
-service, and waits for `/api/status` to report ok. If the health check fails
-it exits non-zero and prints the rollback command. `--skip-backup` skips the
-snapshot; override `BUN` or `RIFFERNAL_SERVICE` if your Bun path or unit name
-differs.
+service, and waits for `/api/status` to report ok **and the newly checked-out
+version**. It prints the version transition (e.g. `v0.1.0 -> v0.1.1`); if the
+health or version check fails it exits non-zero and prints the rollback
+command. `--skip-backup` skips the snapshot; override `BUN` or
+`RIFFERNAL_SERVICE` if your Bun path or unit name differs.
+
+The version comes from `package.json` and is bumped automatically by CI after
+each merge to `master`; it is also shown in the app footer.
 
 The equivalent manual steps, if you prefer:
 

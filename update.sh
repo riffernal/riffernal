@@ -52,6 +52,7 @@ fi
 
 OLD_REV="$(git rev-parse HEAD)"
 OLD_SHORT="$(git rev-parse --short HEAD)"
+OLD_VERSION="$("$BUN" -e 'console.log(require("./package.json").version)')"
 
 if [ "$SKIP_BACKUP" -eq 0 ]; then
   mkdir -p backups
@@ -71,10 +72,11 @@ git pull --ff-only
 
 NEW_REV="$(git rev-parse HEAD)"
 NEW_SHORT="$(git rev-parse --short HEAD)"
+NEW_VERSION="$("$BUN" -e 'console.log(require("./package.json").version)')"
 if [ "$OLD_REV" = "$NEW_REV" ]; then
-  echo "==> Already at $NEW_SHORT; redeploying anyway"
+  echo "==> Already at v$NEW_VERSION ($NEW_SHORT); redeploying anyway"
 else
-  echo "==> Updating $OLD_SHORT -> $NEW_SHORT"
+  echo "==> Updating v$OLD_VERSION ($OLD_SHORT) -> v$NEW_VERSION ($NEW_SHORT)"
 fi
 
 echo "==> Installing dependencies"
@@ -110,14 +112,16 @@ if [ -z "$PORT" ]; then
 fi
 PORT="${PORT:-3000}"
 
-echo "==> Waiting for https://127.0.0.1:$PORT/api/status"
+EXPECTED_VERSION="\"version\":\"$NEW_VERSION\""
+
+echo "==> Waiting for https://127.0.0.1:$PORT/api/status (expecting v$NEW_VERSION)"
 healthy=0
 for _ in $(seq 1 60); do
-  if body="$(curl -fsSk --max-time 2 "https://127.0.0.1:$PORT/api/status" 2>/dev/null)" && [[ "$body" == *'"status":"ok"'* ]]; then
+  if body="$(curl -fsSk --max-time 2 "https://127.0.0.1:$PORT/api/status" 2>/dev/null)" && [[ "$body" == *'"status":"ok"'* && "$body" == *"$EXPECTED_VERSION"* ]]; then
     healthy=1
     break
   fi
-  if body="$(curl -fsS --max-time 2 "http://127.0.0.1:$PORT/api/status" 2>/dev/null)" && [[ "$body" == *'"status":"ok"'* ]]; then
+  if body="$(curl -fsS --max-time 2 "http://127.0.0.1:$PORT/api/status" 2>/dev/null)" && [[ "$body" == *'"status":"ok"'* && "$body" == *"$EXPECTED_VERSION"* ]]; then
     healthy=1
     break
   fi
@@ -126,6 +130,10 @@ done
 
 if [ "$healthy" -ne 1 ]; then
   echo "update.sh: health check failed after restart" >&2
+  echo "  expected version: v$NEW_VERSION" >&2
+  if [ -n "${body:-}" ]; then
+    echo "  last response:    $body" >&2
+  fi
   echo "  service: $(systemctl is-active "$SERVICE" 2>/dev/null || true)" >&2
   echo "  logs:    journalctl -u $SERVICE -n 50 --no-pager" >&2
   echo "  rollback:" >&2
@@ -133,4 +141,4 @@ if [ "$healthy" -ne 1 ]; then
   exit 1
 fi
 
-echo "==> Updated to $NEW_SHORT; $SERVICE is healthy"
+echo "==> Updated to v$NEW_VERSION ($NEW_SHORT); $SERVICE is healthy"
