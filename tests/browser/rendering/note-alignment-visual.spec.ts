@@ -228,10 +228,10 @@ test('full standard notation expands the staff through the play area', async ({ 
 
   expect(layout.standard).toBe(true);
   expect(layout.noteX).toBeCloseTo(layout.playLineX, 1);
-  expect(layout.beatsVisible).toBeCloseTo(9, 1);
+  expect(layout.beatsVisible).toBeCloseTo(4, 1);
   expect(layout.staffScale).toBeLessThanOrEqual(3);
   expect(layout.staffScale).toBeGreaterThanOrEqual(2);
-  expect(layout.sheetHeight).toBeGreaterThan(300);
+  expect(layout.sheetHeight).toBeGreaterThan(270);
   expect(layout.sheetBottom).toBeLessThanOrEqual(layout.pianoTop);
 });
 
@@ -429,7 +429,236 @@ test('sharps preserve the natural note staff position', async ({ page }) => {
   const dSharp = result.notes.find((note) => note.key === 'D#5')!;
   expect(result.positions['D#5']).toBe(result.positions.D5);
   expect(dSharp.y).toBe(d.y);
-  expect(cSharp.y - dSharp.y).toBe(result.halfStep);
+  expect(cSharp.y - dSharp.y).toBeCloseTo(result.halfStep, 6);
+});
+
+test('same-onset chord notes and accidentals occupy separate columns', async ({ page }) => {
+  await page.goto('/');
+
+  const result = (await runInBrowser(page, `(async () => {
+    const { Renderer } = await import('/js/game/rendering/Renderer.js');
+    const { NoteManager } = await import('/js/game/NoteManager.js');
+    const canvas = document.createElement('canvas');
+    canvas.style.width = '${CANVAS_WIDTH}px';
+    canvas.style.height = '${CANVAS_HEIGHT}px';
+    document.body.appendChild(canvas);
+    const renderer = new Renderer(canvas);
+    const song = ${JSON.stringify(
+      makeSong(
+        [
+          { time: 0.5, key: 'C#5', duration: 0.25 },
+          { time: 0.5, key: 'D5', duration: 0.25 },
+          { time: 0.5, key: 'D#5', duration: 0.25 },
+        ],
+        'Chord Columns Test',
+      ),
+    )};
+    const notes = new NoteManager();
+    notes.loadSong(song);
+    renderer.setStandardNotation(true);
+
+    const heads = [];
+    const sharps = [];
+    const originalHead = Renderer.prototype._drawSheetNotehead;
+    const originalSharp = Renderer.prototype._drawSheetSharp;
+    Renderer.prototype._drawSheetNotehead = function (ctx, x, y, radius, ...rest) {
+      heads.push({ x, y, radius });
+      return originalHead.call(this, ctx, x, y, radius, ...rest);
+    };
+    Renderer.prototype._drawSheetSharp = function (ctx, x, y, radius, spacing, ...rest) {
+      sharps.push({ x, y, radius, spacing });
+      return originalSharp.call(this, ctx, x, y, radius, spacing, ...rest);
+    };
+
+    renderer.drawSheetMusic(notes.trebleNotes, notes.bassNotes, 0.5, notes.getSongDuration());
+
+    Renderer.prototype._drawSheetNotehead = originalHead;
+    Renderer.prototype._drawSheetSharp = originalSharp;
+
+    const positions = notes.trebleNotes.map((note) => renderer.notePixelPosition(note));
+    const clicks = notes.trebleNotes.map((note, index) => {
+      const position = positions[index];
+      if (!position) return null;
+      return notes.findNearestNoteByClick(position.x, position.y, renderer, 30)?.key ?? null;
+    });
+
+    return {
+      heads,
+      sharps,
+      positions,
+      clicks,
+      keys: notes.trebleNotes.map((note) => note.key),
+    };
+  })()`)) as {
+    heads: Array<{ x: number; y: number; radius: number }>;
+    sharps: Array<{ x: number; y: number; radius: number; spacing: number }>;
+    positions: Array<{ x: number; y: number } | null>;
+    clicks: Array<string | null>;
+    keys: string[];
+  };
+
+  expect(result.positions.every((position) => position !== null)).toBe(true);
+  const headXs = (result.positions as Array<{ x: number }>).map(({ x }) => Math.round(x));
+  expect(new Set(headXs).size).toBe(result.positions.length);
+  expect(result.heads).toHaveLength(result.positions.length);
+  expect(result.clicks).toEqual(result.keys);
+
+  interface Box {
+    left: number;
+    right: number;
+    top: number;
+    bottom: number;
+  }
+  const overlaps = (a: Box, b: Box): boolean =>
+    a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top;
+  const headBox = (head: { x: number; y: number; radius: number }): Box => ({
+    left: head.x - 1.2 * head.radius,
+    right: head.x + 1.2 * head.radius,
+    top: head.y - 0.8 * head.radius,
+    bottom: head.y + 0.8 * head.radius,
+  });
+  const sharpBox = (sharp: { x: number; y: number; radius: number; spacing: number }): Box => ({
+    left: sharp.x - 0.9 * sharp.radius,
+    right: sharp.x + 0.9 * sharp.radius,
+    top: sharp.y - 0.7 * sharp.spacing,
+    bottom: sharp.y + 0.7 * sharp.spacing,
+  });
+
+  for (let i = 0; i < result.heads.length; i++) {
+    for (let j = i + 1; j < result.heads.length; j++) {
+      expect(overlaps(headBox(result.heads[i]), headBox(result.heads[j]))).toBe(false);
+    }
+  }
+
+  for (const sharp of result.sharps) {
+    for (const head of result.heads) {
+      expect(overlaps(sharpBox(sharp), headBox(head))).toBe(false);
+    }
+  }
+
+  for (let i = 0; i < result.sharps.length; i++) {
+    for (let j = i + 1; j < result.sharps.length; j++) {
+      expect(overlaps(sharpBox(result.sharps[i]), sharpBox(result.sharps[j]))).toBe(false);
+    }
+  }
+});
+
+test('consecutive sixteenths leave room for their accidentals', async ({ page }) => {
+  await page.goto('/');
+
+  const result = (await runInBrowser(page, `(async () => {
+    const { Renderer } = await import('/js/game/rendering/Renderer.js');
+    const { NoteManager } = await import('/js/game/NoteManager.js');
+    const canvas = document.createElement('canvas');
+    canvas.style.width = '1440px';
+    canvas.style.height = '900px';
+    document.body.appendChild(canvas);
+    const renderer = new Renderer(canvas);
+    renderer.width = 1440;
+    renderer.height = 900;
+    renderer.canvas.width = 1440;
+    renderer.canvas.height = 900;
+    const song = ${JSON.stringify(
+      makeSong(
+        [
+          { time: 0.5, key: 'C4', duration: 0.125 },
+          { time: 0.625, key: 'C#4', duration: 0.125 },
+        ],
+        'Sixteenth Spacing Test',
+      ),
+    )};
+    const notes = new NoteManager();
+    notes.loadSong(song);
+    renderer.setStandardNotation(true);
+    renderer.drawSheetMusic(notes.trebleNotes, notes.bassNotes, 0.5, notes.getSongDuration());
+
+    const headScale = (renderer.sheetTrebleBottom - renderer.sheetTrebleTop) / 40;
+    return {
+      firstX: renderer.notePixelPosition(notes.trebleNotes[0])?.x,
+      secondX: renderer.notePixelPosition(notes.trebleNotes[1])?.x,
+      radius: 4.5 * headScale,
+    };
+  })()`)) as { firstX: number; secondX: number; radius: number };
+
+  // A sharp reaches 3.4 radii left of its notehead, and the previous head
+  // reaches 1.2 radii right: sixteenths need at least 4.6 radii of gap.
+  expect(result.secondX - result.firstX).toBeGreaterThan(result.radius * 4.6);
+});
+
+test('accidentals stay clear of ledger lines', async ({ page }) => {
+  await page.goto('/');
+
+  const result = (await runInBrowser(page, `(async () => {
+    const { Renderer } = await import('/js/game/rendering/Renderer.js');
+    const { NoteManager } = await import('/js/game/NoteManager.js');
+    const canvas = document.createElement('canvas');
+    canvas.style.width = '${CANVAS_WIDTH}px';
+    canvas.style.height = '${CANVAS_HEIGHT}px';
+    document.body.appendChild(canvas);
+    const renderer = new Renderer(canvas);
+    const song = ${JSON.stringify(
+      makeSong([{ time: 0.5, key: 'C#4', duration: 0.25 }], 'Ledger Clearance Test'),
+    )};
+    const notes = new NoteManager();
+    notes.loadSong(song);
+    renderer.setStandardNotation(true);
+
+    const ledgers = [];
+    const sharps = [];
+    const originalLedger = Renderer.prototype._drawLedgerLines;
+    const originalSharp = Renderer.prototype._drawSheetSharp;
+    Renderer.prototype._drawLedgerLines = function (...args) {
+      ledgers.push({ x: args[1], halfWidth: args[6] });
+      return originalLedger.apply(this, args);
+    };
+    Renderer.prototype._drawSheetSharp = function (ctx, x, y, radius, spacing, ...rest) {
+      sharps.push({ x, y, radius, spacing });
+      return originalSharp.call(this, ctx, x, y, radius, spacing, ...rest);
+    };
+
+    renderer.drawSheetMusic(notes.trebleNotes, notes.bassNotes, 0.5, notes.getSongDuration());
+
+    Renderer.prototype._drawLedgerLines = originalLedger;
+    Renderer.prototype._drawSheetSharp = originalSharp;
+
+    return { ledgers, sharps };
+  })()`)) as {
+    ledgers: Array<{ x: number; halfWidth: number }>;
+    sharps: Array<{ x: number; y: number; radius: number; spacing: number }>;
+  };
+
+  expect(result.ledgers).toHaveLength(1);
+  expect(result.sharps).toHaveLength(1);
+
+  const ledger = result.ledgers[0];
+  const accidental = result.sharps[0];
+  const ledgerLeft = ledger.x - ledger.halfWidth;
+  const accidentalRight = accidental.x + accidental.radius * 0.9;
+  expect(accidentalRight).toBeLessThan(ledgerLeft);
+  expect(ledger.halfWidth).toBeGreaterThan(accidental.radius * 1.1);
+});
+
+test('full sheet pages stay sparse enough for sixteenth accidentals', async ({ page }) => {
+  await page.goto('/');
+
+  const result = (await runInBrowser(page, `(async () => {
+    const { Renderer } = await import('/js/game/rendering/Renderer.js');
+    const canvas = document.createElement('canvas');
+    canvas.style.width = '1280px';
+    canvas.style.height = '720px';
+    document.body.appendChild(canvas);
+    const renderer = new Renderer(canvas);
+    renderer.width = 1280;
+    renderer.height = 720;
+    renderer.sheetScale = 1.5;
+    const beats = renderer.sheetPageBeats();
+    const barWidth = 1280 - (8 + 25) * 1.5;
+    return { beats, spacing: barWidth / (4 * beats), scale: 1.5 };
+  })()`)) as { beats: number; spacing: number; scale: number };
+
+  expect(result.beats).toBeLessThan(18);
+  expect(result.beats).toBeGreaterThanOrEqual(4);
+  expect(result.spacing).toBeGreaterThan(21 * result.scale);
 });
 
 test('missed standard-notation notes render red at their expected position', async ({ page }) => {

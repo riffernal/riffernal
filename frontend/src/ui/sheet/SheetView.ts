@@ -1,5 +1,5 @@
 import { type Game, GameState, LoopDefinitionState } from '../../game/Game.js';
-import { SHEET_TOP_OFFSET, Renderer, SHEET_BEATS_VISIBLE } from '../../game/rendering/Renderer.js';
+import { SHEET_TOP_OFFSET, Renderer } from '../../game/rendering/Renderer.js';
 import type { SongNote } from '../../game/NoteManager.js';
 import { createLoop } from '../../api/LoopApi.js';
 import { setupHoverCursor } from '../play/HoverCursor.js';
@@ -206,7 +206,7 @@ export class SheetView {
   }
 
   private _pageDuration(): number {
-    return SHEET_BEATS_VISIBLE * (60 / this._game.songBpm);
+    return this._sheetRenderer.sheetPageBeats() * (60 / this._game.songBpm);
   }
 
   private _sheetPageCount(): number {
