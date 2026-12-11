@@ -1041,7 +1041,9 @@ export class NoteManager {
     if (ve <= vs) return null;
 
     const clickTime = vs + ((clickX - renderer.sheetBarX) / renderer.sheetBarW) * (ve - vs);
-    const timeWindow = (maxRadius / renderer.sheetBarW) * (ve - vs) * CLICK_TIME_WINDOW_RATIO;
+    const offsetLimit = renderer.sheetNoteOffsetLimit();
+    const timeWindow =
+      ((maxRadius + offsetLimit) / renderer.sheetBarW) * (ve - vs) * CLICK_TIME_WINDOW_RATIO;
 
     let bestNote: SongNote | null = null;
     let bestDist = maxRadius * maxRadius;

@@ -194,11 +194,11 @@ test.describe('Loops - UI', () => {
     const target = await page.evaluate(async () => {
       const g = (window as any)._game;
       // @ts-expect-error browser-side dynamic import
-      const { Renderer, SHEET_BEATS_VISIBLE } = await import('/js/game/rendering/Renderer.js');
+      const { Renderer } = await import('/js/game/rendering/Renderer.js');
       const canvas = document.getElementById('sheet-canvas') as HTMLCanvasElement;
       const renderer = new Renderer(canvas);
       renderer.sheetScale = 1.5;
-      const pageDuration = SHEET_BEATS_VISIBLE * (60 / g.songBpm);
+      const pageDuration = renderer.sheetPageBeats() * (60 / g.songBpm);
       const start = pageDuration;
       const note = g.noteManager.notes.find((candidate: any) => candidate.time >= start);
       renderer.drawSheetMusic(
@@ -291,11 +291,11 @@ test.describe('Loops - UI', () => {
     const target = await page.evaluate(async () => {
       const g = (window as any)._game;
       // @ts-expect-error browser-side dynamic import
-      const { Renderer, SHEET_BEATS_VISIBLE } = await import('/js/game/rendering/Renderer.js');
+      const { Renderer } = await import('/js/game/rendering/Renderer.js');
       const canvas = document.getElementById('sheet-canvas') as HTMLCanvasElement;
       const renderer = new Renderer(canvas);
       renderer.sheetScale = 1.5;
-      const pageDuration = SHEET_BEATS_VISIBLE * (60 / g.songBpm);
+      const pageDuration = renderer.sheetPageBeats() * (60 / g.songBpm);
       const start = pageDuration;
       const note = g.noteManager.trebleNotes.find((candidate: any) => candidate.time >= start);
       renderer.drawSheetMusic(
@@ -348,27 +348,27 @@ test.describe('Loops - UI', () => {
       notes.push({ time: 0.5 + i * 0.6, key: keys[i % keys.length], duration: 0.3 });
     }
 
-    // Loop spans pages 1 and 2 (page = 18 beats @ 120bpm = 9s): page 2 must
-    // show only the [9s, 10s] tail, with no overlay carried over from page 1.
+    // The loop lives entirely on page 1: page 2 must come back empty, with
+    // no overlay carried over from the previous page.
     await startGame(page, {
       keepSong: true,
       songTitle: 'SheetPageClear',
       notes,
-      loops: [{ startTime: 1.0, endTime: 10.0, enabled: true }],
+      loops: [{ startTime: 1.0, endTime: 3.0, enabled: true }],
     });
 
     await closeSongInfoPopup(page);
+    await page.evaluate(() => (window as any)._game.seekTo(0));
     await openSheet(page);
     await page.locator(ADD_LOOP_BTN).click();
     await page.locator(SHEET_NEXT_BTN).click();
     await expect(page.locator(SHEET_PAGE_INFO)).toContainText('2 /');
 
-    // Scan past the loop-end marker column (t=10s ≈ x=93 device px): any
-    // wide horizontal run of purple-tinted pixels is stale page-1 overlay.
+    // Any wide horizontal run of purple-tinted pixels is a stale overlay.
     const maxRun = await page.evaluate(() => {
       const canvas = document.getElementById('sheet-canvas') as HTMLCanvasElement;
       const ctx = canvas.getContext('2d')!;
-      const x0 = 100;
+      const x0 = 0;
       const y0 = 42;
       const y1 = Math.min(115, canvas.height);
       const img = ctx.getImageData(x0, y0, canvas.width - x0, y1 - y0);
