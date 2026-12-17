@@ -901,6 +901,214 @@ test('played-key overlays retain the latest chord without a time-based expiry', 
   expect(result).toEqual(['D4']);
 });
 
+test('played notes keep the score spelling for flats and naturals', async ({ page }) => {
+  await page.goto('/');
+
+  const result = (await runInBrowser(page, `(async () => {
+    const { Renderer } = await import('/js/game/rendering/Renderer.js');
+    const { NoteManager } = await import('/js/game/NoteManager.js');
+    const canvas = document.createElement('canvas');
+    canvas.style.width = '${CANVAS_WIDTH}px';
+    canvas.style.height = '${CANVAS_HEIGHT}px';
+    document.body.appendChild(canvas);
+    const renderer = new Renderer(canvas);
+    renderer.width = ${CANVAS_WIDTH};
+    renderer.height = ${CANVAS_HEIGHT};
+    renderer.canvas.width = ${CANVAS_WIDTH};
+    renderer.canvas.height = ${CANVAS_HEIGHT};
+    renderer.ctx.setTransform(1, 0, 0, 1, 0, 0);
+    renderer.setStandardNotation(true);
+
+    const notes = new NoteManager();
+    notes.loadSong(${JSON.stringify(
+      makeSong(
+        [
+          { time: 0.3, key: 'A#4', duration: 0.5 },
+          { time: 0.5, key: 'B4', duration: 0.5 },
+          { time: 0.7, key: 'F#4', duration: 0.5 },
+          { time: 0.9, key: 'G#4', duration: 0.5 },
+        ],
+        'Played Spelling Test',
+      ),
+    )});
+
+    // F major (-1): A#4 is written Bb4 (no accidental), B4 needs a
+    // natural, F#4 keeps its sharp, and G#4 is written Ab4 with a flat.
+    notes.recordPlayedNote('A#4', 0.3, true, 1000, 0.5, -1);
+    notes.recordPlayedNote('B4', 0.5, true, 1040, 0.5, -1);
+    notes.recordPlayedNote('F#4', 0.7, true, 1080, 0.5, -1);
+    notes.recordPlayedNote('G#4', 0.9, true, 1120, 0.5, -1);
+
+    const glyphs = [];
+    let playedKey = null;
+    const originalNote = Renderer.prototype._drawSheetNote;
+    const originals = {
+      sharp: Renderer.prototype._drawSheetSharp,
+      flat: Renderer.prototype._drawSheetFlat,
+      natural: Renderer.prototype._drawSheetNatural,
+    };
+    Renderer.prototype._drawSheetNote = function (note, staff, layout) {
+      playedKey = note.correct !== undefined ? note.key : null;
+      const value = originalNote.call(this, note, staff, layout);
+      playedKey = null;
+      return value;
+    };
+    const recordGlyph = (kind, original) =>
+      function (...args) {
+        if (playedKey !== null) glyphs.push({ kind, key: playedKey });
+        return original.apply(this, args);
+      };
+    Renderer.prototype._drawSheetSharp = recordGlyph('sharp', originals.sharp);
+    Renderer.prototype._drawSheetFlat = recordGlyph('flat', originals.flat);
+    Renderer.prototype._drawSheetNatural = recordGlyph('natural', originals.natural);
+
+    renderer.drawSheetMusic(
+      notes.trebleNotes,
+      notes.bassNotes,
+      0.7,
+      notes.getSongDuration(),
+      undefined,
+      { start: 0, end: 1 },
+      120,
+      undefined,
+      notes.playedNotes,
+    );
+
+    Renderer.prototype._drawSheetNote = originalNote;
+    Renderer.prototype._drawSheetSharp = originals.sharp;
+    Renderer.prototype._drawSheetFlat = originals.flat;
+    Renderer.prototype._drawSheetNatural = originals.natural;
+
+    return {
+      spellings: notes.playedNotes.map((note) => ({
+        key: note.key,
+        sheetKey: note.sheetKey,
+        accidental: note.sheetAccidental ?? null,
+      })),
+      glyphs,
+    };
+  })()`)) as {
+    spellings: Array<{ key: string; sheetKey: string | undefined; accidental: string | null }>;
+    glyphs: Array<{ kind: string; key: string }>;
+  };
+
+  expect(result.spellings).toEqual([
+    { key: 'A#4', sheetKey: 'Bb4', accidental: null },
+    { key: 'B4', sheetKey: 'B4', accidental: 'natural' },
+    { key: 'F#4', sheetKey: 'F#4', accidental: 'sharp' },
+    { key: 'G#4', sheetKey: 'Ab4', accidental: 'flat' },
+  ]);
+  expect(result.glyphs).toEqual([
+    { kind: 'natural', key: 'B4' },
+    { kind: 'sharp', key: 'F#4' },
+    { kind: 'flat', key: 'G#4' },
+  ]);
+});
+
+test('flat sign bowl is centered on the staff position', async ({ page }) => {
+  await page.goto('/');
+
+  const result = (await runInBrowser(page, `(async () => {
+    const { Renderer } = await import('/js/game/rendering/Renderer.js');
+    const canvas = document.createElement('canvas');
+    canvas.style.width = '640px';
+    canvas.style.height = '480px';
+    document.body.appendChild(canvas);
+    const renderer = new Renderer(canvas);
+
+    const paths = [];
+    let currentPath = null;
+    const ctx = {
+      lineWidth: 0,
+      beginPath: () => {
+        currentPath = [];
+        paths.push(currentPath);
+      },
+      moveTo: (x, y) => currentPath.push({ op: 'move', x, y }),
+      lineTo: (x, y) => currentPath.push({ op: 'line', x, y }),
+      bezierCurveTo: (c1x, c1y, c2x, c2y, x, y) =>
+        currentPath.push({ op: 'curve', x, y, controlYs: [c1y, c2y] }),
+      stroke: () => {},
+      fill: () => {},
+    };
+    renderer._drawSheetFlat(ctx, 100, 200, 4.5, 10, 1);
+    return paths;
+  })()`)) as Array<
+    Array<{ op: string; x?: number; y?: number; controlYs?: number[] }>
+  >;
+
+  const bowl = result.find((path) => path.some((point) => point.op === 'curve'))!;
+  const bowlYs = bowl.flatMap((point) => [
+    ...(point.y === undefined ? [] : [point.y]),
+    ...(point.controlYs ?? []),
+  ]);
+  const minY = Math.min(...bowlYs);
+  const maxY = Math.max(...bowlYs);
+  expect(minY).toBeLessThan(200);
+  expect(maxY).toBeGreaterThan(200);
+  expect(Math.abs((minY + maxY) / 2 - 200)).toBeLessThan(0.5);
+
+  const stem = result.find((path) => path.every((point) => point.op !== 'curve'))!;
+  expect(Math.min(...stem.map((point) => point.y!))).toBeLessThan(195);
+});
+
+test('natural sign has vertically offset stems unlike a sharp', async ({ page }) => {
+  await page.goto('/');
+
+  const result = (await runInBrowser(page, `(async () => {
+    const { Renderer } = await import('/js/game/rendering/Renderer.js');
+    const canvas = document.createElement('canvas');
+    canvas.style.width = '640px';
+    canvas.style.height = '480px';
+    document.body.appendChild(canvas);
+    const renderer = new Renderer(canvas);
+
+    const capture = (draw) => {
+      const segments = [];
+      let current = null;
+      const ctx = {
+        lineWidth: 0,
+        beginPath: () => {},
+        moveTo: (x, y) => {
+          current = { x1: x, y1: y, x2: null, y2: null };
+        },
+        lineTo: (x, y) => {
+          if (current) {
+            current.x2 = x;
+            current.y2 = y;
+            segments.push(current);
+            current = null;
+          }
+        },
+        stroke: () => {},
+      };
+      draw(ctx);
+      return segments;
+    };
+
+    return {
+      natural: capture((ctx) => renderer._drawSheetNatural(ctx, 100, 200, 4.5, 10, 1)),
+      sharp: capture((ctx) => renderer._drawSheetSharp(ctx, 100, 200, 4.5, 10, 1)),
+    };
+  })()`)) as {
+    natural: Array<{ x1: number; y1: number; x2: number; y2: number }>;
+    sharp: Array<{ x1: number; y1: number; x2: number; y2: number }>;
+  };
+
+  const verticals = result.natural.filter((segment) => segment.x1 === segment.x2);
+  const bars = result.natural.filter((segment) => segment.y1 === segment.y2);
+  expect(verticals).toHaveLength(2);
+  expect(bars).toHaveLength(2);
+  const [left, right] = verticals.sort((a, b) => a.x1 - b.x1);
+  expect(left.y1).not.toBe(right.y1);
+  expect(left.y2).not.toBe(right.y2);
+
+  const sharpVerticals = result.sharp.filter((segment) => segment.x1 === segment.x2);
+  expect(sharpVerticals).toHaveLength(2);
+  expect(sharpVerticals[0].y1).toBe(sharpVerticals[1].y1);
+  expect(sharpVerticals[0].y2).toBe(sharpVerticals[1].y2);
+});
+
 test('down-stem notes draw eighth-note flags on the note side', async ({ page }) => {
   await page.goto('/');
 

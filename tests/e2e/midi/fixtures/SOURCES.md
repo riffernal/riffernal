@@ -19,4 +19,5 @@ by the test suite.
 
 Together the real files span C1-G#7 (81 of the 88 piano keys), with chords,
 scales, arpeggios, repeated notes, holds and multi-track files; the synthetic
-fixtures add tempo changes, out-of-range transposition and the extreme keys.
+fixtures add tempo changes, out-of-range transposition, key signatures with
+flats and naturals, ties across barlines and the extreme keys.

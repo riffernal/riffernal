@@ -1,6 +1,7 @@
 import { midiToNoteName, noteNameToMidi } from '../utils/helpers.js';
 import { NOTE_NAMES, HandSide, HAND_SPLIT_MIDI, GM_DRUM_CHANNEL } from './notes.js';
 import { estimateSongDifficulty } from '../game/difficulty.js';
+import { type SheetAccidental, spellMidiNote } from './sheetSpelling.js';
 import type { PlayMode } from '../api/SongApi.js';
 
 export interface Note {
@@ -11,6 +12,14 @@ export interface Note {
   channel?: number;
   rawMidi?: number;
   program?: number;
+  /** Key signature active when the note started (-7..7). */
+  keySignature?: number;
+  /** Quarter-note beats per measure active when the note started. */
+  beatsPerMeasure?: number;
+  /** Written spelling used by the sheet, e.g. "Bb4" instead of "A#4". */
+  sheetKey?: string;
+  /** Accidental the sheet must draw relative to the key signature. */
+  sheetAccidental?: SheetAccidental;
 }
 
 export interface TrackInfo {
@@ -69,6 +78,8 @@ export function normalizeSong(song: Song): Song {
 const META_EVENT = 0xff;
 const META_TEMPO = 0x51;
 const META_TRACK_NAME = 0x03;
+const META_KEY_SIGNATURE = 0x59;
+const META_TIME_SIGNATURE = 0x58;
 const NOTE_ON = 0x90;
 const NOTE_OFF = 0x80;
 const PROGRAM_CHANGE = 0xc0;
@@ -209,6 +220,16 @@ interface TempoEvent {
   usPerQuarter: number;
 }
 
+interface KeySignatureEvent {
+  tick: number;
+  sf: number;
+}
+
+interface TimeSignatureEvent {
+  tick: number;
+  beatsPerMeasure: number;
+}
+
 interface RawNote {
   tick: number;
   type: number;
@@ -223,6 +244,8 @@ interface TrackNoteOnEntry {
   channel: number;
   rawMidi: number;
   program: number;
+  keySignature: number;
+  beatsPerMeasure: number;
 }
 
 class MidiReader {
@@ -312,6 +335,40 @@ function extractBpm(tempoMap: TempoEvent[]): number {
   return Math.round(60_000_000 / first);
 }
 
+function keySignatureAtTick(events: KeySignatureEvent[], tick: number): number {
+  let signature = 0;
+  for (const event of events) {
+    if (event.tick > tick) break;
+    signature = event.sf;
+  }
+  return signature;
+}
+
+function timeSignatureAtTick(events: TimeSignatureEvent[], tick: number): number {
+  let beatsPerMeasure = 4;
+  for (const event of events) {
+    if (event.tick > tick) break;
+    beatsPerMeasure = event.beatsPerMeasure;
+  }
+  return beatsPerMeasure;
+}
+
+function sheetFieldsForNote(
+  noteName: string,
+  keySignature: number,
+  beatsPerMeasure: number,
+): Pick<Note, 'keySignature' | 'beatsPerMeasure' | 'sheetKey' | 'sheetAccidental'> {
+  const midi = noteNameToMidi(noteName);
+  if (midi < 0) return { keySignature, beatsPerMeasure };
+  const spelling = spellMidiNote(midi, keySignature);
+  return {
+    keySignature,
+    beatsPerMeasure,
+    sheetKey: spelling.key,
+    sheetAccidental: spelling.accidental ?? undefined,
+  };
+}
+
 function transposeIntoRange(noteName: string): string {
   const midiNum = noteNameToMidi(noteName);
   const lowestMidi = noteNameToMidi(NOTE_NAMES[0]);
@@ -360,6 +417,8 @@ export function parseMidi(arrayBuffer: ArrayBuffer, filename: string): Song {
   }
 
   const tempoEvents: TempoEvent[] = [];
+  const keySignatureEvents: KeySignatureEvent[] = [];
+  const timeSignatureEvents: TimeSignatureEvent[] = [];
   const trackRawNotes: RawNote[][] = [];
   const trackNames: string[] = [];
   const trackChannels: Set<number>[] = [];
@@ -407,6 +466,17 @@ export function parseMidi(arrayBuffer: ArrayBuffer, filename: string): Song {
           const usPerQuarter =
             (reader.readByte() << 16) | (reader.readByte() << 8) | reader.readByte();
           tempoEvents.push({ tick: absTick, usPerQuarter });
+        } else if (type === META_TIME_SIGNATURE && len >= 2) {
+          const numerator = reader.readByte();
+          const denominator = reader.readByte();
+          const beatsPerMeasure = numerator * (4 / 2 ** denominator);
+          if (beatsPerMeasure > 0) {
+            timeSignatureEvents.push({ tick: absTick, beatsPerMeasure });
+          }
+        } else if (type === META_KEY_SIGNATURE && len >= 2) {
+          const rawSf = reader.readByte();
+          const sf = rawSf > 127 ? rawSf - 256 : rawSf;
+          keySignatureEvents.push({ tick: absTick, sf: Math.max(-7, Math.min(7, sf)) });
         } else if (type === META_TRACK_NAME && len > 0 && !hasTrackName) {
           hasTrackName = true;
           let name = '';
@@ -451,6 +521,8 @@ export function parseMidi(arrayBuffer: ArrayBuffer, filename: string): Song {
   }
 
   const tempoMap = buildTempoMap(tempoEvents, ticksPerQuarter);
+  keySignatureEvents.sort((a, b) => a.tick - b.tick);
+  timeSignatureEvents.sort((a, b) => a.tick - b.tick);
 
   const trackNoteOns: TrackNoteOnEntry[][] = trackRawNotes.map(() => []);
   const allNotes: Note[] = [];
@@ -479,6 +551,8 @@ export function parseMidi(arrayBuffer: ArrayBuffer, filename: string): Song {
           channel: raw.channel,
           rawMidi: raw.note,
           program: trackPrograms[t] ?? -1,
+          keySignature: keySignatureAtTick(keySignatureEvents, raw.tick),
+          beatsPerMeasure: timeSignatureAtTick(timeSignatureEvents, raw.tick),
         });
       } else if (raw.type === NOTE_OFF || (raw.type === NOTE_ON && raw.velocity === 0)) {
         const on = trackNoteOns[t].find((e) => e.noteName === noteName);
@@ -493,6 +567,7 @@ export function parseMidi(arrayBuffer: ArrayBuffer, filename: string): Song {
             channel: raw.channel,
             rawMidi: raw.note,
             program: on.program,
+            ...sheetFieldsForNote(on.noteName, on.keySignature, on.beatsPerMeasure),
           });
         }
       }
@@ -509,6 +584,7 @@ export function parseMidi(arrayBuffer: ArrayBuffer, filename: string): Song {
         channel: on.channel,
         rawMidi: on.rawMidi,
         program: on.program,
+        ...sheetFieldsForNote(on.noteName, on.keySignature, on.beatsPerMeasure),
       });
     }
   }

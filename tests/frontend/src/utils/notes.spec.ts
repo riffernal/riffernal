@@ -9,6 +9,7 @@ import {
   groupNotesByClef,
   snapRangeToWhiteKeys,
   staffPositionForNote,
+  staffPositionForSheetKey,
 } from '../../../../frontend/src/utils/notes.ts';
 
 test('pitch staff assignment follows the grand-staff split', () => {
@@ -87,4 +88,24 @@ test('every note within a snapped range lays out fully on screen', () => {
       expect(x + w).toBeLessThanOrEqual(width);
     }
   }
+});
+
+test('sheet spellings map to staff positions by letter', () => {
+  expect(staffPositionForSheetKey('Bb4', CLEF_TYPES.TREBLE)).toBe(
+    staffPositionForNote({ key: 'B4', hand: HandSide.Right }, 'pitch'),
+  );
+  expect(staffPositionForSheetKey('B4', CLEF_TYPES.TREBLE)).toBe(
+    staffPositionForNote({ key: 'B4', hand: HandSide.Right }, 'pitch'),
+  );
+  expect(staffPositionForSheetKey('F#5', CLEF_TYPES.TREBLE)).toBe(
+    staffPositionForNote({ key: 'F#5', hand: HandSide.Right }, 'pitch'),
+  );
+  expect(staffPositionForSheetKey('Gb3', CLEF_TYPES.BASS)).toBe(
+    staffPositionForNote({ key: 'G3', hand: HandSide.Left }, 'pitch'),
+  );
+});
+
+test('invalid sheet spellings have no staff position', () => {
+  expect(staffPositionForSheetKey('H4', CLEF_TYPES.TREBLE)).toBeUndefined();
+  expect(staffPositionForSheetKey('C', CLEF_TYPES.TREBLE)).toBeUndefined();
 });

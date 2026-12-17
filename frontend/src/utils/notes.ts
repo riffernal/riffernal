@@ -154,6 +154,19 @@ export function staffPositionForNote(
     : TREBLE_STAFF_POSITIONS[note.key];
 }
 
+/** Staff position for a written name such as "Bb4" or "F#5". */
+export function staffPositionForSheetKey(key: string, clef: ClefType): number | undefined {
+  const match = key.match(/^([A-G])(##|bb|[#b]?)(-?\d+)$/);
+  if (!match) return undefined;
+  const letters = ['C', 'D', 'E', 'F', 'G', 'A', 'B'];
+  const index = Number(match[3]) * 7 + letters.indexOf(match[1]);
+  const reference = clef === CLEF_TYPES.BASS ? 'G2' : 'E4';
+  const referenceMatch = reference.match(/^([A-G])(\d)$/)!;
+  const referenceIndex =
+    Number(referenceMatch[2]) * 7 + letters.indexOf(referenceMatch[1]);
+  return index - referenceIndex;
+}
+
 export function groupNotesByClef<T extends { key: string; hand: HandSide; time: number }>(
   notes: readonly T[],
   assignment: StaffAssignment,

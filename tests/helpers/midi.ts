@@ -9,6 +9,8 @@ export interface MidiFileNote {
   midi: number;
   duration: number;
   track: number;
+  keySignature: number;
+  beatsPerMeasure: number;
 }
 
 export interface MidiFileTrack {
@@ -31,6 +33,16 @@ interface RawNoteEvent {
   tick: number;
   on: boolean;
   midi: number;
+}
+
+interface KeySignatureEvent {
+  tick: number;
+  sf: number;
+}
+
+interface TimeSignatureEvent {
+  tick: number;
+  beatsPerMeasure: number;
 }
 
 const NOTE_OFFSETS: Record<string, number> = {
@@ -172,6 +184,8 @@ export function parseMidiFixture(buffer: Uint8Array): MidiFileSong {
 
   const ticksPerQuarter = division & 0x7fff;
   const tempoEvents: TempoEvent[] = [];
+  const keySignatureEvents: KeySignatureEvent[] = [];
+  const timeSignatureEvents: TimeSignatureEvent[] = [];
   const trackNotes: RawNoteEvent[][] = [];
   const trackChannels: Set<number>[] = [];
   const trackNames: string[] = [];
@@ -206,6 +220,17 @@ export function parseMidiFixture(buffer: Uint8Array): MidiFileSong {
         if (type === 0x51 && length >= 3) {
           const usPerQuarter = (reader.byte() << 16) | (reader.byte() << 8) | reader.byte();
           tempoEvents.push({ tick, usPerQuarter });
+        } else if (type === 0x58 && length >= 2) {
+          const numerator = reader.byte();
+          const denominator = reader.byte();
+          const beatsPerMeasure = numerator * (4 / 2 ** denominator);
+          if (beatsPerMeasure > 0) {
+            timeSignatureEvents.push({ tick, beatsPerMeasure });
+          }
+        } else if (type === 0x59 && length >= 2) {
+          const rawSf = reader.byte();
+          const sf = rawSf > 127 ? rawSf - 256 : rawSf;
+          keySignatureEvents.push({ tick, sf: Math.max(-7, Math.min(7, sf)) });
         } else if (type === 0x03 && length > 0 && !trackNames[t]) {
           trackNames[t] = reader.ascii(length).trim();
         }
@@ -236,10 +261,33 @@ export function parseMidiFixture(buffer: Uint8Array): MidiFileSong {
   }
 
   const tempoMap = [...tempoEvents].sort((a, b) => a.tick - b.tick);
+  keySignatureEvents.sort((a, b) => a.tick - b.tick);
+  timeSignatureEvents.sort((a, b) => a.tick - b.tick);
+
+  const keySignatureAtTick = (tick: number): number => {
+    let signature = 0;
+    for (const event of keySignatureEvents) {
+      if (event.tick > tick) break;
+      signature = event.sf;
+    }
+    return signature;
+  };
+
+  const timeSignatureAtTick = (tick: number): number => {
+    let beatsPerMeasure = 4;
+    for (const event of timeSignatureEvents) {
+      if (event.tick > tick) break;
+      beatsPerMeasure = event.beatsPerMeasure;
+    }
+    return beatsPerMeasure;
+  };
   const notesByTrack: MidiFileNote[][] = trackNotes.map(() => []);
 
   for (let t = 0; t < trackNotes.length; t++) {
-    const pending = new Map<number, Array<{ time: number; key: string }>>();
+    const pending = new Map<
+      number,
+      Array<{ time: number; key: string; keySignature: number; beatsPerMeasure: number }>
+    >();
 
     for (const event of trackNotes[t]) {
       const time = ticksToSeconds(event.tick, tempoMap, ticksPerQuarter);
@@ -249,7 +297,12 @@ export function parseMidiFixture(buffer: Uint8Array): MidiFileSong {
 
       if (event.on) {
         const queue = pending.get(event.midi) ?? [];
-        queue.push({ time, key });
+        queue.push({
+          time,
+          key,
+          keySignature: keySignatureAtTick(event.tick),
+          beatsPerMeasure: timeSignatureAtTick(event.tick),
+        });
         pending.set(event.midi, queue);
       } else {
         const started = pending.get(event.midi)?.shift();
@@ -262,6 +315,8 @@ export function parseMidiFixture(buffer: Uint8Array): MidiFileSong {
           midi: keyToMidi(started.key),
           duration: Math.max(0.01, time - started.time),
           track: t,
+          keySignature: started.keySignature,
+          beatsPerMeasure: started.beatsPerMeasure,
         });
       }
     }
@@ -274,6 +329,8 @@ export function parseMidiFixture(buffer: Uint8Array): MidiFileSong {
           midi: keyToMidi(started.key),
           duration: 0.1,
           track: t,
+          keySignature: started.keySignature,
+          beatsPerMeasure: started.beatsPerMeasure,
         });
       }
     }

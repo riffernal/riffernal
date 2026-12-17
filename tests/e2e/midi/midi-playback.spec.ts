@@ -15,6 +15,8 @@ interface NoteSummary {
   time: number;
   key: string;
   duration: number;
+  keySignature: number;
+  beatsPerMeasure: number;
 }
 
 interface FailureState extends NoteSummary {
@@ -50,6 +52,10 @@ interface SheetFailure extends NoteSummary {
 
 interface SheetValidationResult {
   standardNotation: boolean;
+  keySignature: number;
+  keySignatureGlyphs: Array<{ kind: string; y: number }>;
+  beatsPerMeasure: number;
+  spellings: Array<{ key: string; sheetKey: string; accidental: string | null }>;
   checked: number;
   actualPlayerNotes: NoteSummary[];
   failures: SheetFailure[];
@@ -60,14 +66,20 @@ function byTimeKey(a: { time: number; key: string }, b: { time: number; key: str
 }
 
 function noteSummary(note: NoteSummary): string {
-  return `${note.time.toFixed(3)}|${note.key}|${note.duration.toFixed(3)}`;
+  return `${note.time.toFixed(3)}|${note.key}|${note.duration.toFixed(3)}|${note.keySignature}|${note.beatsPerMeasure}`;
 }
 
 function playerNotes(notes: MidiFileNote[], trackIndices: number[]): NoteSummary[] {
   return notes
     .filter((note) => trackIndices.includes(note.track))
     .sort(byTimeKey)
-    .map(({ time, key, duration }) => ({ time, key, duration }));
+    .map(({ time, key, duration, keySignature, beatsPerMeasure }) => ({
+      time,
+      key,
+      duration,
+      keySignature,
+      beatsPerMeasure,
+    }));
 }
 
 async function importFixture(page: Page, name: string, buffer: Buffer): Promise<void> {
@@ -132,6 +144,8 @@ async function simulateAllNotes(page: Page): Promise<ValidationResult> {
         time: note.time,
         key: note.key,
         duration: note.duration,
+        keySignature: note.keySignature ?? 0,
+        beatsPerMeasure: note.beatsPerMeasure ?? 4,
       });
       const allNotes: NoteSummary[] = game.noteManager.notes.map(pickNote);
       const playerNotes = game.noteManager.notes
@@ -268,6 +282,8 @@ async function simulateAllNotes(page: Page): Promise<ValidationResult> {
             time: note.time,
             key: note.key,
             duration: note.duration,
+            keySignature: note.keySignature ?? 0,
+            beatsPerMeasure: note.beatsPerMeasure ?? 4,
             hit: !!note.hit,
             missed: !!note.missed,
             grade: note.grade ?? null,
@@ -357,6 +373,8 @@ async function validateSheetNotation(page: Page): Promise<SheetValidationResult>
       time: note.time,
       key: note.key,
       duration: note.duration,
+      keySignature: note.keySignature ?? 0,
+      beatsPerMeasure: note.beatsPerMeasure ?? 4,
     });
     const failures: SheetFailure[] = [];
     let checked = 0;
@@ -375,7 +393,7 @@ async function validateSheetNotation(page: Page): Promise<SheetValidationResult>
     };
     const letters = ['C', 'D', 'E', 'F', 'G', 'A', 'B'];
     const diatonicIndex = (key: string) => {
-      const match = key.match(/^([A-G])#?(-?\d)$/);
+      const match = key.match(/^([A-G])(?:##|bb|[#b])?(-?\d)$/);
 
       if (!match) throw new Error(`Invalid key ${key}`);
 
@@ -388,6 +406,7 @@ async function validateSheetNotation(page: Page): Promise<SheetValidationResult>
     };
 
     let frameRecords = new Map<any, any>();
+    let tieRecords = new Map<any, number>();
     let currentRecord: any = null;
 
     const originalDrawSheetNote = renderer._drawSheetNote.bind(renderer);
@@ -395,7 +414,20 @@ async function validateSheetNotation(page: Page): Promise<SheetValidationResult>
     const originalDrawStem = renderer._drawSheetStem.bind(renderer);
     const originalDrawDot = renderer._drawSheetDot.bind(renderer);
     const originalDrawSharp = renderer._drawSheetSharp.bind(renderer);
+    const originalDrawFlat = renderer._drawSheetFlat.bind(renderer);
+    const originalDrawNatural = renderer._drawSheetNatural.bind(renderer);
+    const originalDrawDoubleSharp = renderer._drawSheetDoubleSharp.bind(renderer);
+    const originalDrawDoubleFlat = renderer._drawSheetDoubleFlat.bind(renderer);
+    let keySignature = 0;
+    let beatsPerMeasure = 4;
+    const keySignatureGlyphs: Array<{ kind: string; y: number }> = [];
 
+    renderer._drawSheetTie = () => {
+      if (currentRecord) {
+        const note = currentRecord.note;
+        tieRecords.set(note, (tieRecords.get(note) ?? 0) + 1);
+      }
+    };
     renderer._drawSheetNote = (note: any, staffTop: number, L: any) => {
       const record = {
         note,
@@ -407,7 +439,7 @@ async function validateSheetNotation(page: Page): Promise<SheetValidationResult>
         stem: false,
         flags: null as number | null,
         dotted: false,
-        sharp: false,
+        accidental: null as string | null,
       };
       frameRecords.set(note, record);
       currentRecord = record;
@@ -466,9 +498,59 @@ async function validateSheetNotation(page: Page): Promise<SheetValidationResult>
       staffLineSpacing: number,
       scale: number,
     ) => {
-      if (currentRecord) currentRecord.sharp = true;
+      if (currentRecord) currentRecord.accidental = 'sharp';
+      else keySignatureGlyphs.push({ kind: 'sharp', y });
 
       originalDrawSharp(ctx, sharpX, y, radius, staffLineSpacing, scale);
+    };
+    renderer._drawSheetFlat = (
+      ctx: any,
+      flatX: number,
+      y: number,
+      radius: number,
+      staffLineSpacing: number,
+      scale: number,
+    ) => {
+      if (currentRecord) currentRecord.accidental = 'flat';
+      else keySignatureGlyphs.push({ kind: 'flat', y });
+
+      originalDrawFlat(ctx, flatX, y, radius, staffLineSpacing, scale);
+    };
+    renderer._drawSheetNatural = (
+      ctx: any,
+      naturalX: number,
+      y: number,
+      radius: number,
+      staffLineSpacing: number,
+      scale: number,
+    ) => {
+      if (currentRecord) currentRecord.accidental = 'natural';
+
+      originalDrawNatural(ctx, naturalX, y, radius, staffLineSpacing, scale);
+    };
+    renderer._drawSheetDoubleSharp = (
+      ctx: any,
+      x: number,
+      y: number,
+      radius: number,
+      staffLineSpacing: number,
+      scale: number,
+    ) => {
+      if (currentRecord) currentRecord.accidental = 'double-sharp';
+
+      originalDrawDoubleSharp(ctx, x, y, radius, staffLineSpacing, scale);
+    };
+    renderer._drawSheetDoubleFlat = (
+      ctx: any,
+      x: number,
+      y: number,
+      radius: number,
+      staffLineSpacing: number,
+      scale: number,
+    ) => {
+      if (currentRecord) currentRecord.accidental = 'double-flat';
+
+      originalDrawDoubleFlat(ctx, x, y, radius, staffLineSpacing, scale);
     };
 
     const durationBeats = [4, 3, 2, 1.5, 1, 0.75, 0.5, 0.25, 0.125];
@@ -480,6 +562,7 @@ async function validateSheetNotation(page: Page): Promise<SheetValidationResult>
     for (const time of times) {
       game.currentTime = time;
       frameRecords = new Map();
+      tieRecords = new Map();
       renderer.drawSheetMusic(
         noteManager.trebleNotes,
         noteManager.bassNotes,
@@ -492,6 +575,8 @@ async function validateSheetNotation(page: Page): Promise<SheetValidationResult>
         noteManager.playedNotes,
       );
 
+      keySignature = renderer.sheetKeySignature ?? keySignature;
+      beatsPerMeasure = renderer.sheetBeatsPerMeasure ?? beatsPerMeasure;
       const notesAtTime = playerNotes.filter((note: any) => note.time === time);
       const spacing = (renderer.sheetTrebleBottom - renderer.sheetTrebleTop) / 4;
       const offsetsByClef = new Map<string, number[]>();
@@ -513,7 +598,8 @@ async function validateSheetNotation(page: Page): Promise<SheetValidationResult>
 
         const clef = clefForKey(note.key);
         const expectedStaffTop = clef === 'bass' ? renderer.sheetBassTop : renderer.sheetTrebleTop;
-        const position = diatonicIndex(note.key) - referenceIndex[clef];
+        const sheetKey = note.sheetKey ?? note.key;
+        const position = diatonicIndex(sheetKey) - referenceIndex[clef];
         const expectedY = expectedStaffTop + (8 - position) * (spacing / 2);
 
         if (Math.abs(record.staffTop - expectedStaffTop) > 0.01) {
@@ -560,8 +646,27 @@ async function validateSheetNotation(page: Page): Promise<SheetValidationResult>
         if (!firstByClef.has(clef)) firstByClef.set(clef, note);
 
         const beats = note.duration * L.beatsPerSecond;
+        const startBeat = note.time * L.beatsPerSecond;
+        const endBeat = startBeat + beats;
+        const measure = L.beatsPerMeasure || 4;
+        const segmentBeats: number[] = [];
+        const segmentStarts: number[] = [];
+        let cursor = startBeat;
+        while (cursor < endBeat - 1e-6) {
+          const boundary = (Math.floor(cursor / measure + 1e-6) + 1) * measure;
+          const segmentEnd = Math.min(endBeat, boundary);
+          if (segmentEnd - cursor > 1e-6) {
+            segmentStarts.push(cursor);
+            segmentBeats.push(segmentEnd - cursor);
+          }
+          cursor = segmentEnd;
+        }
+        const firstBeats = segmentBeats[0] ?? beats;
+        const expectedTies = segmentStarts
+          .slice(1)
+          .filter((segmentStart) => segmentStart / L.beatsPerSecond <= L.viewEnd + 1e-6).length;
         const nearest = durationBeats.reduce((closest, candidate) =>
-          Math.abs(beats - candidate) < Math.abs(beats - closest) ? candidate : closest,
+          Math.abs(firstBeats - candidate) < Math.abs(firstBeats - closest) ? candidate : closest,
         );
         const expectedFlags = nearest >= 1 ? 0 : nearest >= 0.5 ? 1 : nearest >= 0.25 ? 2 : 3;
         const expectedHollow = nearest >= 2;
@@ -584,8 +689,19 @@ async function validateSheetNotation(page: Page): Promise<SheetValidationResult>
           fail(note, `dot: expected ${expectedDotted}, got ${record.dotted}`);
         }
 
-        if (record.sharp !== note.key.includes('#')) {
-          fail(note, `sharp: expected ${note.key.includes('#')}, got ${record.sharp}`);
+        const actualTies = tieRecords.get(note) ?? 0;
+
+        if (actualTies !== expectedTies) {
+          fail(note, `ties: expected ${expectedTies}, got ${actualTies}`);
+        }
+
+        const expectedAccidental = note.sheetAccidental ?? null;
+
+        if (record.accidental !== expectedAccidental) {
+          fail(
+            note,
+            `accidental: expected ${expectedAccidental}, got ${record.accidental} (${sheetKey})`,
+          );
         }
       }
 
@@ -600,6 +716,14 @@ async function validateSheetNotation(page: Page): Promise<SheetValidationResult>
 
     return {
       standardNotation: renderer.standardNotation,
+      keySignature: renderer.sheetKeySignature ?? keySignature,
+      keySignatureGlyphs,
+      beatsPerMeasure: renderer.sheetBeatsPerMeasure ?? beatsPerMeasure,
+      spellings: playerNotes.map((note: any) => ({
+        key: note.key,
+        sheetKey: note.sheetKey ?? note.key,
+        accidental: note.sheetAccidental ?? null,
+      })),
       checked,
       actualPlayerNotes: playerNotes.map(pickNote),
       failures,
@@ -636,7 +760,7 @@ test.describe('MIDI files: all notes render and validate', () => {
       request,
     }) => {
       test.setTimeout(120000);
-      const { expected } = await openFixture(page, request, fixture);
+      const { oracle, expected } = await openFixture(page, request, fixture);
 
       const result = await validateSheetNotation(page);
 
@@ -644,6 +768,32 @@ test.describe('MIDI files: all notes render and validate', () => {
       expect(result.actualPlayerNotes.map(noteSummary).sort()).toEqual(
         expected.map(noteSummary).sort(),
       );
+
+      const keySignature = oracle.notes[0]?.keySignature ?? 0;
+      const beatsPerMeasure = oracle.notes[0]?.beatsPerMeasure ?? 4;
+      expect(result.keySignature).toBe(keySignature);
+      expect(result.beatsPerMeasure).toBe(beatsPerMeasure);
+      const glyphKinds = new Set(result.keySignatureGlyphs.map((glyph) => glyph.kind));
+      const glyphRows = new Set(result.keySignatureGlyphs.map((glyph) => glyph.y.toFixed(2)));
+      expect(glyphKinds.size).toBe(keySignature === 0 ? 0 : 1);
+      expect(glyphRows.size).toBe(Math.abs(keySignature) * 2);
+      if (keySignature !== 0) {
+        expect([...glyphKinds]).toEqual([keySignature > 0 ? 'sharp' : 'flat']);
+      }
+
+      if (fixture === 'flat-key-naturals.mid') {
+        const spellings = result.spellings.map((spelling) => spelling.sheetKey);
+        expect(spellings).toEqual(['F4', 'Bb4', 'B4', 'Ab4', 'F#4', 'C5']);
+        expect(result.spellings.find((spelling) => spelling.sheetKey === 'B4')?.accidental).toBe(
+          'natural',
+        );
+        expect(result.spellings.find((spelling) => spelling.sheetKey === 'Ab4')?.accidental).toBe(
+          'flat',
+        );
+        expect(result.spellings.find((spelling) => spelling.sheetKey === 'F#4')?.accidental).toBe(
+          'sharp',
+        );
+      }
       expect(result.checked).toBe(expected.length);
       expect(result.failures, JSON.stringify(result.failures, null, 2)).toEqual([]);
     });
