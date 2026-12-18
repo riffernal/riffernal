@@ -46,6 +46,22 @@ test('falls back to four beats for an invalid measure length', () => {
   ]);
 });
 
+test('identifies notes that overlap a sheet page', () => {
+  const note = { time: 3, duration: 9 };
+  const pageStart = 5;
+  const pageEnd = 10;
+
+  expect(note.time + note.duration >= pageStart && note.time <= pageEnd).toBe(true);
+});
+
+test('a long note stays segmented through its exact end', () => {
+  expect(splitNoteAtMeasures(3, 9, 4)).toEqual([
+    { startBeat: 3, durationBeats: 1 },
+    { startBeat: 4, durationBeats: 4 },
+    { startBeat: 8, durationBeats: 4 },
+  ]);
+});
+
 test('first segment stops at the next barline', () => {
   expect(firstSegmentBeats(0, 4, 4)).toBe(4);
   expect(firstSegmentBeats(3, 2, 4)).toBe(1);

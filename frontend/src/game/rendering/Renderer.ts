@@ -1783,7 +1783,9 @@ export class Renderer {
     let previousX = x;
     for (let segmentIndex = 1; segmentIndex < (segments?.length ?? 0); segmentIndex++) {
       const segment = segments![segmentIndex];
-      if (segment.startBeat / L.beatsPerSecond > viewEnd) break;
+      const segmentStartTime = segment.startBeat / L.beatsPerSecond;
+      if (segmentStartTime > viewEnd) break;
+      if (segmentStartTime + segment.durationBeats / L.beatsPerSecond < viewStart) continue;
       const segmentX =
         barX +
         ((segment.startBeat / L.beatsPerSecond - viewStart) / (viewEnd - viewStart)) * barW;
@@ -1874,10 +1876,23 @@ export class Renderer {
 
   private _drawSheetNotes(notes: SongNote[], staffTop: number, L: SheetLayout): void {
     const start = this._findFirstIndex(notes, L.viewStart);
-    for (let i = start; i < notes.length; ) {
-      const time = notes[i].time;
-      if (time > L.viewEnd) break;
+    let first = start;
 
+    while (first > 0 && notes[first - 1].time + notes[first - 1].duration > L.viewStart) {
+      first--;
+    }
+
+    for (let i = first; i < notes.length; ) {
+      const note = notes[i];
+      if (note.time > L.viewEnd) break;
+
+      const noteEnd = note.time + note.duration;
+      if (noteEnd < L.viewStart) {
+        i++;
+        continue;
+      }
+
+      const time = note.time;
       let end = i + 1;
       while (end < notes.length && notes[end].time === time) end++;
 
