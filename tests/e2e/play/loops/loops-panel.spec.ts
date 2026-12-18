@@ -137,6 +137,15 @@ test.describe('Loops - UI', () => {
     await page.locator('#notation-highway').click();
     await expect(page.locator('#notation-highway')).toHaveClass(/active/);
     await expect(page.locator('#sheet-resize-handle')).toBeVisible();
+    await expect
+      .poll(() =>
+        page.evaluate(() => {
+          const handle = document.getElementById('sheet-resize-handle')!;
+          const game = (window as any)._game;
+          return Math.abs(handle.getBoundingClientRect().top - game.renderer.sheetBottom);
+        }),
+      )
+      .toBeLessThan(2);
   });
 
   test('piano-key hover shows standard note names', async ({ page }) => {

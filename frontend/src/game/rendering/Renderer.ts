@@ -12,6 +12,7 @@ import {
   clefForNote,
   groupNotesByClef,
   staffPositionForNote,
+  staffPositionForSheetKey,
   type StaffAssignment,
 } from '../../utils/notes.js';
 import type { PianoKeyLayout, VisibleRange } from '../../utils/notes.js';
@@ -22,6 +23,8 @@ import type { PlayedNote, SongNote } from '../NoteManager.js';
 import { isLowEndDevice } from '../../utils/device.js';
 import { themeManager } from '../../themes/ThemeManager.js';
 import { velocityIntensity } from '../../utils/helpers.js';
+import type { SheetAccidental } from '../../utils/sheetSpelling.js';
+import { firstSegmentBeats, splitNoteAtMeasures } from '../../utils/sheetRhythm.js';
 
 export const SHEET_TOP_OFFSET = 84;
 
@@ -106,8 +109,16 @@ const SHEET_HEAD_COLUMN_WIDTH = 2.6;
 const SHEET_SHARP_OFFSET = 2.5;
 const SHEET_SHARP_HALF_WIDTH = 0.9;
 const SHEET_SHARP_COLUMN_WIDTH = 2.2;
+const SHEET_KEY_SIGNATURE_STEP = 0.95;
+const SHARP_KEY_SIGNATURE_POSITIONS = {
+  treble: [8, 5, 9, 6, 3, 7, 4],
+  bass: [6, 3, 7, 4, 1, 5, 2],
+};
+const FLAT_KEY_SIGNATURE_POSITIONS = {
+  treble: [4, 7, 3, 6, 2, 5, 1],
+  bass: [2, 5, 1, 4, 0, 3, -1],
+};
 const SHEET_LEDGER_HALF_WIDTH = 1.35;
-const SHEET_BEATS_PER_MEASURE = 4;
 
 // Size of one "big pixel" on the highway. All note rects snap to this grid,
 // which is what makes notes read as chunky blocks instead of smooth shapes.
@@ -153,10 +164,19 @@ function pixelBox(
 }
 
 function sheetNotePosition(
-  note: Pick<SongNote, 'key' | 'hand'>,
+  note: Pick<SongNote, 'key' | 'sheetKey' | 'hand'>,
   assignment: StaffAssignment = 'hand',
 ): number | undefined {
-  return staffPositionForNote(note, assignment);
+  const clef = clefForNote(note, assignment);
+  const displayKey = note.sheetKey ?? note.key;
+  return staffPositionForSheetKey(displayKey, clef) ?? staffPositionForNote(note, assignment);
+}
+
+function sheetAccidentalFor(
+  note: Pick<SongNote, 'key' | 'sheetKey' | 'sheetAccidental'>,
+): SheetAccidental | null {
+  if (note.sheetKey !== undefined) return note.sheetAccidental ?? null;
+  return note.key.includes('#') ? 'sharp' : null;
 }
 
 const TAIL_HIGHLIGHT_ALPHA = 0.1;
@@ -198,6 +218,10 @@ interface NoteLayout {
 
 interface SheetLayout {
   ctx: CanvasRenderingContext2D;
+  keySignature: number;
+  keySignatureX: number;
+  keySignatureStep: number;
+  beatsPerMeasure: number;
   sheetTop: number;
   sheetBottom: number;
   barX: number;
@@ -223,7 +247,7 @@ interface SheetGeometry {
 
 interface SheetNoteDecoration {
   x: number;
-  sharpX: number | null;
+  accidentalX: number | null;
   dotX: number | null;
 }
 
@@ -233,7 +257,7 @@ interface SheetChordEntry {
   naturalX: number;
   y: number;
   column: number;
-  sharpX: number | null;
+  accidentalX: number | null;
   dotX: number | null;
 }
 
@@ -256,6 +280,8 @@ export class Renderer {
   sheetBarW = 0;
   sheetViewStart = 0;
   sheetViewEnd = 0;
+  sheetKeySignature = 0;
+  sheetBeatsPerMeasure = 4;
   standardNotation = false;
   sheetTrebleTop = 0;
   sheetTrebleBottom = 0;
@@ -1070,6 +1096,8 @@ export class Renderer {
   ): void {
     this._sheetDecorations.clear();
     this._sheetNoteOffsetLimit = 0;
+    this.sheetKeySignature = 0;
+    this.sheetBeatsPerMeasure = 4;
 
     if ((!trebleNotes.length && !bassNotes.length) || songDuration <= 0) return;
 
@@ -1078,7 +1106,25 @@ export class Renderer {
       : null;
     const geometry = this._sheetGeometry(metrics?.scale);
     this._drawStaff(geometry);
-    const L = this._sheetLayout(geometry, currentTime, bpm, viewWindow, metrics?.beatsVisible);
+    const keySignature = Math.max(
+      -7,
+      Math.min(7, trebleNotes[0]?.keySignature ?? bassNotes[0]?.keySignature ?? 0),
+    );
+    const beatsPerMeasure = Math.max(
+      0.25,
+      trebleNotes[0]?.beatsPerMeasure ?? bassNotes[0]?.beatsPerMeasure ?? 4,
+    );
+    this.sheetKeySignature = keySignature;
+    this.sheetBeatsPerMeasure = beatsPerMeasure;
+    const L = this._sheetLayout(
+      geometry,
+      currentTime,
+      bpm,
+      viewWindow,
+      metrics?.beatsVisible,
+      keySignature,
+      beatsPerMeasure,
+    );
     this._drawSheetFrame(
       L,
       trebleNotes,
@@ -1157,8 +1203,14 @@ export class Renderer {
     bpm: number,
     viewWindow?: { start: number; end: number },
     beatsVisibleOverride?: number,
+    keySignature = 0,
+    beatsPerMeasure = 4,
   ): SheetLayout {
-    const barX = geometry.margin + geometry.clefWidth;
+    const keySignatureCount = Math.min(7, Math.abs(keySignature));
+    const keySignatureStep = geometry.staffLineSpacing * SHEET_KEY_SIGNATURE_STEP;
+    const keySignatureX = geometry.margin + geometry.clefWidth + keySignatureStep * 0.5;
+    const barX =
+      geometry.margin + geometry.clefWidth + keySignatureCount * keySignatureStep;
     const barW = this.width - barX - geometry.margin;
     const viewStart = viewWindow ? viewWindow.start : currentTime - 0.5;
     const beatsVisible =
@@ -1177,6 +1229,10 @@ export class Renderer {
       barW,
       viewStart,
       viewEnd,
+      keySignature,
+      keySignatureX,
+      keySignatureStep,
+      beatsPerMeasure,
       staffLineSpacing: geometry.staffLineSpacing,
       scale: geometry.scale,
       beatsPerSecond: bpm / 60,
@@ -1203,6 +1259,7 @@ export class Renderer {
     playedNotes: readonly PlayedNote[] = [],
   ): void {
     const { ctx, sheetBottom } = L;
+    this._drawKeySignature(L, trebleTop, bassTop);
     this._drawBeatLines(L, bpm);
     const notesByClef = groupNotesByClef([...trebleNotes, ...bassNotes], this._staffAssignment());
     this._drawSheetNotes(notesByClef.treble, trebleTop, L);
@@ -1217,6 +1274,34 @@ export class Renderer {
     ctx.moveTo(0, sheetBottom);
     ctx.lineTo(this.width, sheetBottom);
     ctx.stroke();
+  }
+
+  private _drawKeySignature(L: SheetLayout, trebleTop: number, bassTop: number): void {
+    const signature = L.keySignature;
+    if (signature === 0) return;
+
+    const sharp = signature > 0;
+    const count = Math.min(7, Math.abs(signature));
+    const radius = SHEET_NOTE_RADIUS * L.scale;
+    const color = themeManager.canvas.clef;
+    L.ctx.strokeStyle = color;
+    L.ctx.fillStyle = color;
+
+    const drawStaff = (staffTop: number, positions: number[]): void => {
+      for (let i = 0; i < count; i++) {
+        const x = L.keySignatureX + i * L.keySignatureStep;
+        const y = staffTop + (8 - positions[i]) * (L.staffLineSpacing / 2);
+        if (sharp) {
+          this._drawSheetSharp(L.ctx, x, y, radius, L.staffLineSpacing, L.scale);
+        } else {
+          this._drawSheetFlat(L.ctx, x, y, radius, L.staffLineSpacing, L.scale);
+        }
+      }
+    };
+
+    const positions = sharp ? SHARP_KEY_SIGNATURE_POSITIONS : FLAT_KEY_SIGNATURE_POSITIONS;
+    drawStaff(trebleTop, positions.treble);
+    drawStaff(bassTop, positions.bass);
   }
 
   private _sheetScale(availableHeight: number): number {
@@ -1295,27 +1380,31 @@ export class Renderer {
   private _drawBeatLines(L: SheetLayout, bpm: number): void {
     const { ctx, sheetTop, sheetBottom, barX, barW, viewStart, viewEnd } = L;
     const c = themeManager.canvas;
-    const firstBeat = Math.ceil(viewStart / (60 / bpm));
-    const lastBeat = Math.floor(viewEnd / (60 / bpm));
+    const secondsPerBeat = 60 / bpm;
+    const measureSeconds = L.beatsPerMeasure * secondsPerBeat;
+    const firstMeasure = Math.ceil(viewStart / measureSeconds);
+    const lastMeasure = Math.floor(viewEnd / measureSeconds);
 
     ctx.strokeStyle = c.measureLine;
     ctx.lineWidth = 1;
     ctx.beginPath();
-    for (let beat = firstBeat; beat <= lastBeat; beat++) {
-      if (beat % SHEET_BEATS_PER_MEASURE !== 0) continue;
-      const beatTime = beat * (60 / bpm);
-      const x = barX + ((beatTime - viewStart) / (viewEnd - viewStart)) * barW;
+    for (let measure = firstMeasure; measure <= lastMeasure; measure++) {
+      const measureTime = measure * measureSeconds;
+      const x = barX + ((measureTime - viewStart) / (viewEnd - viewStart)) * barW;
       ctx.moveTo(x, sheetTop);
       ctx.lineTo(x, sheetBottom);
     }
     ctx.stroke();
 
+    const firstBeat = Math.ceil(viewStart / secondsPerBeat);
+    const lastBeat = Math.floor(viewEnd / secondsPerBeat);
     ctx.strokeStyle = c.beatLine;
     ctx.lineWidth = 0.5;
     ctx.beginPath();
     for (let beat = firstBeat; beat <= lastBeat; beat++) {
-      if (beat % SHEET_BEATS_PER_MEASURE === 0) continue;
-      const beatTime = beat * (60 / bpm);
+      const beatTime = beat * secondsPerBeat;
+      const measurePosition = beatTime / measureSeconds;
+      if (Math.abs(measurePosition - Math.round(measurePosition)) < 1e-6) continue;
       const x = barX + ((beatTime - viewStart) / (viewEnd - viewStart)) * barW;
       ctx.moveTo(x, sheetTop);
       ctx.lineTo(x, sheetBottom);
@@ -1473,6 +1562,105 @@ export class Renderer {
     ctx.stroke();
   }
 
+  private _drawFlatShape(
+    ctx: CanvasRenderingContext2D,
+    flatX: number,
+    y: number,
+    width: number,
+    staffLineSpacing: number,
+    scale: number,
+  ): void {
+    const height = staffLineSpacing * 1.45;
+    const bowlHalf = height * 0.24;
+    const bowlTop = y - bowlHalf;
+    const bowlBottom = y + bowlHalf;
+    ctx.lineWidth = Math.max(1.5, scale * 0.8);
+    ctx.beginPath();
+    ctx.moveTo(flatX, y - height * 0.72);
+    ctx.lineTo(flatX, bowlBottom);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(flatX, bowlTop);
+    ctx.bezierCurveTo(flatX + width, bowlTop, flatX + width, bowlBottom, flatX, bowlBottom);
+    ctx.bezierCurveTo(
+      flatX + width * 0.55,
+      y + height * 0.1,
+      flatX + width * 0.35,
+      y - height * 0.1,
+      flatX,
+      bowlTop,
+    );
+    ctx.fill();
+  }
+
+  private _drawSheetFlat(
+    ctx: CanvasRenderingContext2D,
+    flatX: number,
+    y: number,
+    radius: number,
+    staffLineSpacing: number,
+    scale: number,
+  ): void {
+    this._drawFlatShape(ctx, flatX, y, radius * 1.45, staffLineSpacing, scale);
+  }
+
+  private _drawSheetDoubleSharp(
+    ctx: CanvasRenderingContext2D,
+    sharpX: number,
+    y: number,
+    radius: number,
+    staffLineSpacing: number,
+    scale: number,
+  ): void {
+    const size = Math.min(staffLineSpacing * 0.42, radius * 0.95);
+    ctx.lineWidth = Math.max(1.5, scale * 0.8);
+    ctx.beginPath();
+    ctx.moveTo(sharpX - size, y - size);
+    ctx.lineTo(sharpX + size, y + size);
+    ctx.moveTo(sharpX + size, y - size);
+    ctx.lineTo(sharpX - size, y + size);
+    ctx.stroke();
+  }
+
+  private _drawSheetDoubleFlat(
+    ctx: CanvasRenderingContext2D,
+    flatX: number,
+    y: number,
+    radius: number,
+    staffLineSpacing: number,
+    scale: number,
+  ): void {
+    const width = radius * 0.9;
+    const offset = radius * 0.5;
+    this._drawFlatShape(ctx, flatX - offset, y, width, staffLineSpacing, scale);
+    this._drawFlatShape(ctx, flatX + offset, y, width, staffLineSpacing, scale);
+  }
+
+  private _drawSheetNatural(
+    ctx: CanvasRenderingContext2D,
+    naturalX: number,
+    y: number,
+    radius: number,
+    staffLineSpacing: number,
+    scale: number,
+  ): void {
+    const halfWidth = radius * 0.48;
+    const barHalfWidth = radius * 0.9;
+    const barOffset = staffLineSpacing * 0.34;
+    const stemOffset = staffLineSpacing * 0.3;
+    ctx.lineWidth = Math.max(1.5, scale * 0.8);
+    ctx.beginPath();
+    ctx.moveTo(naturalX - halfWidth, y - barOffset);
+    ctx.lineTo(naturalX - halfWidth, y + barOffset + stemOffset);
+    ctx.moveTo(naturalX + halfWidth, y - barOffset - stemOffset);
+    ctx.lineTo(naturalX + halfWidth, y + barOffset);
+    ctx.moveTo(naturalX - barHalfWidth, y - barOffset);
+    ctx.lineTo(naturalX + barHalfWidth, y - barOffset);
+    ctx.moveTo(naturalX - barHalfWidth, y + barOffset);
+    ctx.lineTo(naturalX + barHalfWidth, y + barOffset);
+    ctx.stroke();
+  }
+
   private _drawSheetStem(
     ctx: CanvasRenderingContext2D,
     x: number,
@@ -1511,7 +1699,19 @@ export class Renderer {
   }
 
   private _drawSheetNote(
-    note: Pick<SongNote, 'key' | 'hand' | 'time' | 'duration' | 'hit' | 'missed' | 'failing' | 'selected'> & {
+    note: Pick<
+      SongNote,
+      | 'key'
+      | 'sheetKey'
+      | 'sheetAccidental'
+      | 'hand'
+      | 'time'
+      | 'duration'
+      | 'hit'
+      | 'missed'
+      | 'failing'
+      | 'selected'
+    > & {
       correct?: boolean;
     },
     staffTop: number,
@@ -1526,7 +1726,13 @@ export class Renderer {
       barX + ((note.time - viewStart) / (viewEnd - viewStart)) * barW + (decoration?.x ?? 0);
     const y = staffTop + (8 - position) * (staffLineSpacing / 2);
     const radius = SHEET_NOTE_RADIUS * scale;
-    const duration = this._sheetDuration(note.duration, L.beatsPerSecond);
+    const startBeat = note.time * L.beatsPerSecond;
+    const beats = note.duration * L.beatsPerSecond;
+    const firstBeats = firstSegmentBeats(startBeat, beats, L.beatsPerMeasure);
+    const segments = firstBeats < beats - 1e-6
+      ? splitNoteAtMeasures(startBeat, beats, L.beatsPerMeasure)
+      : null;
+    const duration = this._sheetDuration(firstBeats / L.beatsPerSecond, L.beatsPerSecond);
     const color = this._sheetNoteColor(note);
     ctx.fillStyle = color;
     ctx.strokeStyle = color;
@@ -1542,9 +1748,22 @@ export class Renderer {
     );
     this._drawSheetNotehead(ctx, x, y, radius, scale, duration.hollow || duration.whole);
 
-    if (note.key.includes('#')) {
-      const sharpX = decoration?.sharpX ?? x - radius * SHEET_SHARP_OFFSET;
-      this._drawSheetSharp(ctx, sharpX, y, radius, staffLineSpacing, scale);
+    const accidental = sheetAccidentalFor(note);
+
+    if (accidental) {
+      const accidentalX = decoration?.accidentalX ?? x - radius * SHEET_SHARP_OFFSET;
+
+      if (accidental === 'flat') {
+        this._drawSheetFlat(ctx, accidentalX, y, radius, staffLineSpacing, scale);
+      } else if (accidental === 'natural') {
+        this._drawSheetNatural(ctx, accidentalX, y, radius, staffLineSpacing, scale);
+      } else if (accidental === 'double-sharp') {
+        this._drawSheetDoubleSharp(ctx, accidentalX, y, radius, staffLineSpacing, scale);
+      } else if (accidental === 'double-flat') {
+        this._drawSheetDoubleFlat(ctx, accidentalX, y, radius, staffLineSpacing, scale);
+      } else {
+        this._drawSheetSharp(ctx, accidentalX, y, radius, staffLineSpacing, scale);
+      }
     }
 
     if (!duration.whole) {
@@ -1560,14 +1779,120 @@ export class Renderer {
         scale,
       );
     }
+
+    let previousX = x;
+    for (let segmentIndex = 1; segmentIndex < (segments?.length ?? 0); segmentIndex++) {
+      const segment = segments![segmentIndex];
+      const segmentStartTime = segment.startBeat / L.beatsPerSecond;
+      if (segmentStartTime > viewEnd) break;
+      if (segmentStartTime + segment.durationBeats / L.beatsPerSecond < viewStart) continue;
+      const segmentX =
+        barX +
+        ((segment.startBeat / L.beatsPerSecond - viewStart) / (viewEnd - viewStart)) * barW;
+      const segmentDuration = this._sheetDuration(
+        segment.durationBeats / L.beatsPerSecond,
+        L.beatsPerSecond,
+      );
+      this._drawSheetTie(
+        ctx,
+        previousX,
+        segmentX,
+        y,
+        staffLineSpacing,
+        scale,
+        radius,
+        color,
+        () => {
+          this._drawLedgerLines(
+            ctx,
+            segmentX,
+            y,
+            staffTop,
+            staffLineSpacing,
+            color,
+            radius * SHEET_LEDGER_HALF_WIDTH,
+          );
+          this._drawSheetNotehead(
+            ctx,
+            segmentX,
+            y,
+            radius,
+            scale,
+            segmentDuration.hollow || segmentDuration.whole,
+          );
+          if (!segmentDuration.whole) {
+            this._drawSheetStem(
+              ctx,
+              segmentX,
+              y,
+              position,
+              radius,
+              staffLineSpacing,
+              scale,
+              segmentDuration.flags,
+            );
+          }
+          if (segmentDuration.dotted) {
+            this._drawSheetDot(
+              ctx,
+              segmentX + radius * 2.1,
+              y,
+              staffLineSpacing,
+              scale,
+            );
+          }
+        },
+      );
+      previousX = segmentX;
+    }
+  }
+
+  private _drawSheetTie(
+    ctx: CanvasRenderingContext2D,
+    startX: number,
+    endX: number,
+    y: number,
+    staffLineSpacing: number,
+    scale: number,
+    radius: number,
+    color: string,
+    drawContinuation: () => void,
+  ): void {
+    const fromX = startX + radius * 1.7;
+    const toX = endX - radius * 1.7;
+    const curve = staffLineSpacing * 0.6;
+
+    if (toX > fromX) {
+      ctx.strokeStyle = color;
+      ctx.lineWidth = Math.max(1, scale * 1.2);
+      ctx.beginPath();
+      ctx.moveTo(fromX, y + radius * 0.4);
+      ctx.quadraticCurveTo((fromX + toX) / 2, y + radius * 0.4 + curve, toX, y + radius * 0.4);
+      ctx.stroke();
+    }
+
+    drawContinuation();
   }
 
   private _drawSheetNotes(notes: SongNote[], staffTop: number, L: SheetLayout): void {
     const start = this._findFirstIndex(notes, L.viewStart);
-    for (let i = start; i < notes.length; ) {
-      const time = notes[i].time;
-      if (time > L.viewEnd) break;
+    let first = start;
 
+    while (first > 0 && notes[first - 1].time + notes[first - 1].duration > L.viewStart) {
+      first--;
+    }
+
+    for (let i = first; i < notes.length; ) {
+      const note = notes[i];
+      if (note.time > L.viewEnd) break;
+
+      const noteEnd = note.time + note.duration;
+      if (noteEnd < L.viewStart) {
+        i++;
+        continue;
+      }
+
+      const time = note.time;
       let end = i + 1;
       while (end < notes.length && notes[end].time === time) end++;
 
@@ -1597,7 +1922,7 @@ export class Renderer {
         naturalX: L.barX + ((note.time - L.viewStart) / (L.viewEnd - L.viewStart)) * L.barW,
         y: staffTop + (8 - position) * (L.staffLineSpacing / 2),
         column: 0,
-        sharpX: null,
+        accidentalX: null,
         dotX: null,
       });
     }
@@ -1630,33 +1955,38 @@ export class Renderer {
     const dottedX = maxHeadX + radius * 2.1;
 
     for (const entry of entries) {
-      if (this._sheetDuration(entry.note.duration, L.beatsPerSecond).dotted) {
+      const firstBeats = firstSegmentBeats(
+        entry.note.time * L.beatsPerSecond,
+        entry.note.duration * L.beatsPerSecond,
+        L.beatsPerMeasure,
+      );
+      if (this._sheetDuration(firstBeats / L.beatsPerSecond, L.beatsPerSecond).dotted) {
         entry.dotX = dottedX;
       }
     }
 
-    const sharpEntries = entries
-      .filter((entry) => entry.note.key.includes('#'))
+    const accidentalEntries = entries
+      .filter((entry) => sheetAccidentalFor(entry.note) !== null)
       .sort((a, b) => a.y - b.y);
-    const sharpColumns: number[][] = [];
-    const sharpBaseX = minHeadX - radius * SHEET_SHARP_OFFSET;
-    const sharpGap = L.staffLineSpacing * 1.5;
+    const accidentalColumns: number[][] = [];
+    const accidentalBaseX = minHeadX - radius * SHEET_SHARP_OFFSET;
+    const accidentalGap = L.staffLineSpacing * 1.5;
 
-    for (const entry of sharpEntries) {
+    for (const entry of accidentalEntries) {
       let column = 0;
-      while (sharpColumns[column]?.some((y) => Math.abs(y - entry.y) < sharpGap)) {
+      while (accidentalColumns[column]?.some((y) => Math.abs(y - entry.y) < accidentalGap)) {
         column++;
       }
 
-      if (!sharpColumns[column]) sharpColumns[column] = [];
-      sharpColumns[column].push(entry.y);
-      entry.sharpX = sharpBaseX - column * radius * SHEET_SHARP_COLUMN_WIDTH;
+      if (!accidentalColumns[column]) accidentalColumns[column] = [];
+      accidentalColumns[column].push(entry.y);
+      entry.accidentalX = accidentalBaseX - column * radius * SHEET_SHARP_COLUMN_WIDTH;
     }
 
     for (const entry of entries) {
       this._sheetDecorations.set(entry.note, {
         x: entry.column * columnWidth,
-        sharpX: entry.sharpX,
+        accidentalX: entry.accidentalX,
         dotX: entry.dotX,
       });
     }

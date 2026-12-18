@@ -805,6 +805,7 @@ export class Game {
       outcome.correct,
       performance.now(),
       matchedNote?.duration,
+      matchedNote?.keySignature,
     );
     this._spawnPerfectParticles(outcome.results);
     this._triggerGrind(outcome.results);

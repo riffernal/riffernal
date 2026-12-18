@@ -12,6 +12,8 @@ import {
   HAND_SPLIT_MIDI,
 } from '../utils/notes.js';
 import type { Song, Note } from '../utils/MidiParser.js';
+import { noteNameToMidi } from '../utils/helpers.js';
+import { type SheetAccidental, spellMidiNote } from '../utils/sheetSpelling.js';
 import type { Renderer } from './rendering/Renderer.js';
 import {
   Scoring,
@@ -79,6 +81,10 @@ export interface PlayedNote {
   correct: boolean;
   hand: HandSide;
   duration?: number;
+  /** Score spelling for sheet overlays, so flats and naturals keep the
+   *  written name instead of the game's sharp-only key. */
+  sheetKey?: string;
+  sheetAccidental?: SheetAccidental;
 }
 
 export interface ActiveNoteRender {
@@ -277,8 +283,11 @@ export class NoteManager {
     correct: boolean,
     realTime: number = performance.now(),
     duration?: number,
+    keySignature?: number,
   ): void {
     const hand = handForKey(key);
+    const midi = keySignature === undefined ? -1 : noteNameToMidi(key);
+    const spelling = midi >= 0 ? spellMidiNote(midi, keySignature) : undefined;
     const chordStart = this._playedChordStarts.get(hand);
     const continuesChord =
       chordStart !== undefined && realTime - chordStart <= LEARNING_CHORD_WINDOW;
@@ -292,7 +301,15 @@ export class NoteManager {
       this._playedChordStarts.set(hand, realTime);
     }
 
-    this.playedNotes.push({ key, time, correct, hand, duration });
+    this.playedNotes.push({
+      key,
+      time,
+      correct,
+      hand,
+      duration,
+      sheetKey: spelling?.key,
+      sheetAccidental: spelling?.accidental ?? undefined,
+    });
   }
 
   resetLearningState(): void {
