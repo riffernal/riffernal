@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<MidiOptions>
+  <QuantValue>8</QuantValue>
+  <VoiceCount>3</VoiceCount>
+  <Duplets>false</Duplets>
+  <Triplets>false</Triplets>
+  <Quadruplets>false</Quadruplets>
+  <Quintuplets>false</Quintuplets>
+  <Septuplets>false</Septuplets>
+  <Nonuplets>false</Nonuplets>
+  <HumanPerformance>false</HumanPerformance>
+  <MeasureCount2xLess>false</MeasureCount2xLess>
+  <SplitStaff>true</SplitStaff>
+  <ClefChanges>true</ClefChanges>
+  <SimplifyDurations>false</SimplifyDurations>
+  <ShowStaccato>true</ShowStaccato>
+  <DottedNotes>true</DottedNotes>
+  <RecognizePickupBar>true</RecognizePickupBar>
+  <Swing>0</Swing>
+</MidiOptions>

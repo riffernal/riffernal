@@ -528,6 +528,7 @@ function setupTrailingComponents(ctx: AppContext): void {
     setMode: (learning) => controls.setMode(learning),
     updateLoopUI: () => controls.updateLoopUI(),
   });
+  (window as unknown as Record<string, unknown>)._sheetView = sheetView;
 
   new ResultButtons(game, {
     closeSongInfoPopup: () => songInfoPopup.hide(),

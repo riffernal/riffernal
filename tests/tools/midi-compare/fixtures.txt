@@ -1,0 +1,20 @@
+# MIDI fixtures used by the midi-compare scripts.
+# Paths are relative to the repository root; edit this list to add or remove files.
+tests/e2e/midi/fixtures/beethoven-sonata-op2-no1-4.mid
+tests/e2e/midi/fixtures/chopin-etude-op10-no12.mid
+tests/e2e/midi/fixtures/chopin-etude-op10-no1.mid
+tests/e2e/midi/fixtures/chopin-etude-op10-no2.mid
+tests/e2e/midi/fixtures/chopin-etude-op10-no5.mid
+tests/e2e/midi/fixtures/chopin-nouvelles-etudes-no1.mid
+tests/e2e/midi/fixtures/chord.mid
+tests/e2e/midi/fixtures/debussy-clair-de-lune.mid
+tests/e2e/midi/fixtures/flat-key-naturals.mid
+tests/e2e/midi/fixtures/joplin-maple-leaf-rag.mid
+tests/e2e/midi/fixtures/liszt-ballade-no2.mid
+tests/e2e/midi/fixtures/out-of-range.mid
+tests/e2e/midi/fixtures/rachmaninoff-prelude-op3-no2.mid
+tests/e2e/midi/fixtures/simple.mid
+tests/e2e/midi/fixtures/tempo-change.mid
+tests/e2e/midi/fixtures/three-tracks.mid
+tests/e2e/midi/fixtures/tie-across-barline.mid
+tests/e2e/midi/fixtures/two-tracks.mid

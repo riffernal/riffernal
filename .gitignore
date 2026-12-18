@@ -8,4 +8,6 @@ dist/
 certs/
 data/
 backups/
+__pycache__/
+*.pyc
 .env.local
