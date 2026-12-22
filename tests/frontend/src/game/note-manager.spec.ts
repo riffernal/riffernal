@@ -75,6 +75,88 @@ test('an accepted partial learn-mode chord exposes its matched note', () => {
   expect(outcome.matchedNote?.duration).toBe(0.75);
 });
 
+test('a committed learn-mode chord exposes the matched note for the pressed lane', () => {
+  const nm = new NoteManager();
+  load(nm, [
+    { time: 1, key: 'C4', duration: 0.75 },
+    { time: 1, key: 'E4', duration: 0.25 },
+  ]);
+  nm.learningMode = true;
+  nm.update(1, H);
+  nm.getEarliestWaitTime(1);
+
+  nm.checkLearningHit(1, NOTE_TO_LANE.get('C4')!, 1000);
+  const outcome = nm.checkLearningHit(1, NOTE_TO_LANE.get('E4')!, 1050);
+
+  expect(outcome.accepted).toBe(true);
+  expect(outcome.matchedNote?.key).toBe('E4');
+  expect(outcome.matchedNote?.duration).toBe(0.25);
+});
+
+test('a partial learn-mode chord matches the playable note in its lane', () => {
+  const nm = new NoteManager();
+  load(nm, [
+    { time: 1.9, key: 'C4', duration: 0.5 },
+    { time: 2, key: 'C4', duration: 0.75 },
+    { time: 2, key: 'E4', duration: 0.25 },
+  ]);
+  nm.learningMode = true;
+  nm.update(1.9, H);
+  nm.getEarliestWaitTime(1.9);
+  nm.checkLearningHit(1.9, NOTE_TO_LANE.get('C4')!, 1000);
+  nm.update(2, H);
+  nm.getEarliestWaitTime(2);
+
+  const outcome = nm.checkLearningHit(2, NOTE_TO_LANE.get('C4')!, 1050);
+
+  expect(outcome.accepted).toBe(true);
+  expect(outcome.matchedNote?.time).toBe(2);
+  expect(outcome.matchedNote?.duration).toBe(0.75);
+});
+
+test('an octave-agnostic learn chord does not commit on a repeated pitch class', () => {
+  const nm = new NoteManager();
+  load(nm, [
+    { time: 2, key: 'C4', duration: 0.75 },
+    { time: 2, key: 'E4', duration: 0.25 },
+  ]);
+  nm.learningMode = true;
+  nm.update(2, H);
+  nm.getEarliestWaitTime(2);
+
+  const first = nm.checkLearningHit(2, NOTE_TO_LANE.get('C5')!, 1000, true);
+  const duplicate = nm.checkLearningHit(2, NOTE_TO_LANE.get('C3')!, 1050, true);
+
+  expect(first.accepted).toBe(true);
+  expect(first.matchedNote?.key).toBe('C4');
+  expect(duplicate.accepted).toBe(true);
+  expect(duplicate.wrong).toBe(false);
+  expect(duplicate.results).toEqual([]);
+  expect(duplicate.matchedNote?.key).toBe('C4');
+  expect(nm.notes.every((note) => !note.holding && !note.resolved)).toBe(true);
+  expect(nm.getEarliestWaitTime(2)).toBe(2);
+
+  const remaining = nm.checkLearningHit(2, NOTE_TO_LANE.get('E5')!, 1100, true);
+
+  expect(remaining.accepted).toBe(true);
+  expect(remaining.results.map((result) => result.note.key)).toEqual(['C4', 'E4']);
+  expect(remaining.matchedNote?.key).toBe('E4');
+});
+
+test('learn mode accepts an early press inside the extended early window', () => {
+  const nm = new NoteManager();
+  load(nm, [{ time: 2, key: 'C4', duration: 0.25 }]);
+  nm.learningMode = true;
+  nm.update(1.85, H);
+
+  const outcome = nm.checkLearningHit(1.85, NOTE_TO_LANE.get('C4')!);
+
+  expect(outcome.accepted).toBe(true);
+  expect(outcome.wrong).toBe(false);
+  expect(outcome.matchedNote?.key).toBe('C4');
+  expect(nm.notes[0].hit).toBe(true);
+});
+
 test('played notes accumulate into a chord within the chord window', () => {
   const nm = new NoteManager();
   nm.recordPlayedNote('C4', 1, true, 1000);
@@ -115,6 +197,16 @@ test('a correct press removes a wrong note from the opposite hand at the same ti
 
   expect(nm.playedNotes.map((note) => ({ key: note.key, correct: note.correct }))).toEqual([
     { key: 'C4', correct: true },
+  ]);
+});
+
+test('a correct press clears a wrong press made at the same input time', () => {
+  const nm = new NoteManager();
+  nm.recordPlayedNote('D3', 1.9, false, 1000);
+  nm.recordPlayedNote('C4', 2.0, true, 1050, 0.5, undefined, 1.9);
+
+  expect(nm.playedNotes.map((note) => ({ key: note.key, time: note.time }))).toEqual([
+    { key: 'C4', time: 2.0 },
   ]);
 });
 

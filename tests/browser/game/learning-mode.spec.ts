@@ -444,6 +444,125 @@ test.describe('Standard notation scheduling', () => {
     expect(result[0].duration).toBe(0.75);
   });
 
+  test('committing the last key of a learn-mode chord keeps each note duration', async ({
+    page,
+  }) => {
+    const song = makeSong([
+      { time: 2.0, key: 'C3', duration: 0.75 },
+      { time: 2.0, key: 'E3', duration: 0.25 },
+    ]);
+    await bootGame(page, song);
+    const result = await page.evaluate(() => {
+      const game = (window as any)._testGame;
+      game.setStandardNotation(true);
+      game.learningMode = true;
+      game.noteManager.learningMode = true;
+      game.noteManager.update(2.0, game.renderer.height);
+      game.currentTime = 2.0;
+      game.noteManager.getEarliestWaitTime(2.0);
+      game._handleNoteOn('C3', 'test', 100);
+      game._handleNoteOn('E3', 'test', 100);
+      const played = game.noteManager.playedNotes.map(
+        (note: { key: string; duration?: number }) => ({
+          key: note.key,
+          duration: note.duration,
+        }),
+      );
+      game.backToMenu();
+      return played;
+    });
+
+    expect(result).toEqual([
+      { key: 'C3', duration: 0.75 },
+      { key: 'E3', duration: 0.25 },
+    ]);
+  });
+
+  test('an early press records the played overlay at the matched note time', async ({ page }) => {
+    const song = makeSong([{ time: 2.0, key: 'C4', duration: 0.5 }]);
+    await bootGame(page, song);
+    const result = await page.evaluate(() => {
+      const game = (window as any)._testGame;
+      game.setStandardNotation(true);
+      game.learningMode = true;
+      game.noteManager.learningMode = true;
+      game.currentTime = 1.9;
+      game.noteManager.update(1.9, game.renderer.height);
+      game.noteManager.getEarliestWaitTime(1.9);
+      game._handleNoteOn('D3', 'test', 100);
+      game._handleNoteOn('C4', 'test', 100);
+      const played = game.noteManager.playedNotes.map(
+        (note: { key: string; time: number; correct: boolean }) => ({
+          key: note.key,
+          time: note.time,
+          correct: note.correct,
+        }),
+      );
+      game.backToMenu();
+      return played;
+    });
+
+    expect(result).toEqual([{ key: 'C4', time: 2.0, correct: true }]);
+  });
+
+  test('octave-agnostic play records the matched chord notes in played overlays', async ({
+    page,
+  }) => {
+    const song = makeSong([
+      { time: 2.0, key: 'C3', duration: 0.75 },
+      { time: 2.0, key: 'E3', duration: 0.25 },
+    ]);
+    await bootGame(page, song);
+    const result = await page.evaluate(() => {
+      const game = (window as any)._testGame;
+      game.setStandardNotation(true);
+      game.octaveAgnostic = true;
+      game.learningMode = true;
+      game.noteManager.learningMode = true;
+      game.currentTime = 2.0;
+      game.noteManager.update(2.0, game.renderer.height);
+      game.noteManager.getEarliestWaitTime(2.0);
+      game._handleNoteOn('C4', 'test', 100);
+      game._handleNoteOn('E4', 'test', 100);
+      const played = game.noteManager.playedNotes.map(
+        (note: { key: string; time: number; duration?: number; correct: boolean }) => ({
+          key: note.key,
+          time: note.time,
+          duration: note.duration,
+          correct: note.correct,
+        }),
+      );
+      game.renderer.drawSheetMusic(
+        game.noteManager.trebleNotes,
+        game.noteManager.bassNotes,
+        2.0,
+        game.noteManager.getSongDuration(),
+        undefined,
+        { start: 0, end: 3 },
+        120,
+        undefined,
+        game.noteManager.playedNotes,
+      );
+      const positions = game.noteManager.notes.map(
+        (original: { key: string; time: number }, index: number) => ({
+          originalY: game.renderer.notePixelPosition(original)?.y,
+          playedY: game.renderer.notePixelPosition(game.noteManager.playedNotes[index])?.y,
+        }),
+      );
+      game.backToMenu();
+      return { played, positions };
+    });
+
+    expect(result.played).toEqual([
+      { key: 'C3', time: 2.0, duration: 0.75, correct: true },
+      { key: 'E3', time: 2.0, duration: 0.25, correct: true },
+    ]);
+    for (const position of result.positions) {
+      expect(position.originalY).not.toBeNull();
+      expect(position.playedY).toBe(position.originalY);
+    }
+  });
+
   test('a played note does not fire again from the pre-scheduled voice', async ({ page }) => {
     const song = makeSong([{ time: 1.0, key: 'C3', duration: 0.25 }]);
     await bootGame(page, song);

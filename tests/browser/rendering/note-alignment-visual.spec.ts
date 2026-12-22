@@ -1005,6 +1005,108 @@ test('played notes keep the score spelling for flats and naturals', async ({ pag
   ]);
 });
 
+test('played chord notes reuse the score chord columns, accidentals, and dots', async ({
+  page,
+}) => {
+  await page.goto('/');
+
+  const result = (await runInBrowser(page, `(async () => {
+    const { Renderer } = await import('/js/game/rendering/Renderer.js');
+    const { NoteManager } = await import('/js/game/NoteManager.js');
+    const canvas = document.createElement('canvas');
+    canvas.style.width = '${CANVAS_WIDTH}px';
+    canvas.style.height = '${CANVAS_HEIGHT}px';
+    document.body.appendChild(canvas);
+    const renderer = new Renderer(canvas);
+    renderer.width = ${CANVAS_WIDTH};
+    renderer.height = ${CANVAS_HEIGHT};
+    renderer.canvas.width = ${CANVAS_WIDTH};
+    renderer.canvas.height = ${CANVAS_HEIGHT};
+    renderer.ctx.setTransform(1, 0, 0, 1, 0, 0);
+    renderer.setStandardNotation(true);
+    const song = ${JSON.stringify(
+      makeSong([
+        { time: 1.0, key: 'C#4', duration: 0.75 },
+        { time: 1.0, key: 'D#4', duration: 0.25 },
+      ]),
+    )};
+    const notes = new NoteManager();
+    notes.loadSong(song);
+    notes.recordPlayedNote('C#4', 1.0, true, 1000, 0.75);
+    notes.recordPlayedNote('D#4', 1.0, true, 1050, 0.25);
+
+    const draws = [];
+    let current = null;
+    const originalNote = Renderer.prototype._drawSheetNote;
+    const originalHead = Renderer.prototype._drawSheetNotehead;
+    const originalSharp = Renderer.prototype._drawSheetSharp;
+    const originalDot = Renderer.prototype._drawSheetDot;
+    Renderer.prototype._drawSheetNote = function (note, staff, layout, ...rest) {
+      current = { played: note.correct !== undefined, key: note.key };
+      const value = originalNote.call(this, note, staff, layout, ...rest);
+      current = null;
+      return value;
+    };
+    Renderer.prototype._drawSheetNotehead = function (ctx, x, y, ...rest) {
+      if (current) draws.push({ ...current, kind: 'head', x });
+      return originalHead.call(this, ctx, x, y, ...rest);
+    };
+    Renderer.prototype._drawSheetSharp = function (ctx, x, y, ...rest) {
+      if (current) draws.push({ ...current, kind: 'sharp', x });
+      return originalSharp.call(this, ctx, x, y, ...rest);
+    };
+    Renderer.prototype._drawSheetDot = function (ctx, x, y, ...rest) {
+      if (current) draws.push({ ...current, kind: 'dot', x });
+      return originalDot.call(this, ctx, x, y, ...rest);
+    };
+    renderer.drawSheetMusic(
+      notes.trebleNotes,
+      notes.bassNotes,
+      1.0,
+      notes.getSongDuration(),
+      undefined,
+      { start: 0, end: 2 },
+      120,
+      undefined,
+      notes.playedNotes,
+    );
+    Renderer.prototype._drawSheetNote = originalNote;
+    Renderer.prototype._drawSheetNotehead = originalHead;
+    Renderer.prototype._drawSheetSharp = originalSharp;
+    Renderer.prototype._drawSheetDot = originalDot;
+
+    return {
+      draws,
+      originalPositions: notes.notes.map((note) => ({
+        key: note.key,
+        position: renderer.notePixelPosition(note),
+      })),
+      playedPositions: notes.playedNotes.map((note) => ({
+        key: note.key,
+        position: renderer.notePixelPosition(note),
+      })),
+    };
+  })()`)) as {
+    draws: Array<{ played: boolean; key: string; kind: string; x: number }>;
+    originalPositions: Array<{ key: string; position: { x: number; y: number } | null }>;
+    playedPositions: Array<{ key: string; position: { x: number; y: number } | null }>;
+  };
+
+  expect(result.playedPositions).toEqual(result.originalPositions);
+
+  for (const kind of ['head', 'sharp', 'dot']) {
+    const original = result.draws.filter((draw) => !draw.played && draw.kind === kind);
+    const played = result.draws.filter((draw) => draw.played && draw.kind === kind);
+    expect(original.length).toBeGreaterThan(0);
+    expect(played.map((draw) => ({ key: draw.key, x: draw.x }))).toEqual(
+      original.map((draw) => ({ key: draw.key, x: draw.x })),
+    );
+  }
+
+  const playedHeads = result.draws.filter((draw) => draw.played && draw.kind === 'head');
+  expect(playedHeads[0].x).not.toBe(playedHeads[1].x);
+});
+
 test('flat sign bowl is centered on the staff position', async ({ page }) => {
   await page.goto('/');
 

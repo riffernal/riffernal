@@ -140,7 +140,7 @@ export class NoteManager {
   private _selectedResolvedCount = 0;
   private _learningAnchor: number | null = null;
   private _learningChordLanes = new Set<number>();
-  private _learningChordPresses = new Set<number>();
+  private _learningChordPresses = new Map<SongNote, number>();
   private _learningChordFirstPressRealTime = 0;
   private _playedChordStarts = new Map<HandSide, number>();
   private _laneHand = new Map<number, HandSide>();
@@ -277,6 +277,9 @@ export class NoteManager {
     if (note.selected) this._selectedResolvedCount++;
   }
 
+  /** `pressTime` identifies the input attempt used to clear wrong notes;
+   *  a matched note can render at its song time while still clearing a wrong
+   *  press from the same attempt. */
   recordPlayedNote(
     key: string,
     time: number,
@@ -284,16 +287,23 @@ export class NoteManager {
     realTime: number = performance.now(),
     duration?: number,
     keySignature?: number,
+    pressTime: number = time,
+    sourceNote?: SongNote,
   ): void {
-    const hand = handForKey(key);
+    const hand = sourceNote?.hand ?? handForKey(key);
     const midi = keySignature === undefined ? -1 : noteNameToMidi(key);
-    const spelling = midi >= 0 ? spellMidiNote(midi, keySignature) : undefined;
+    const spelling =
+      sourceNote?.sheetKey !== undefined
+        ? { key: sourceNote.sheetKey, accidental: sourceNote.sheetAccidental ?? null }
+        : midi >= 0
+          ? spellMidiNote(midi, keySignature)
+          : undefined;
     const chordStart = this._playedChordStarts.get(hand);
     const continuesChord =
       chordStart !== undefined && realTime - chordStart <= LEARNING_CHORD_WINDOW;
 
     if (correct) {
-      this.playedNotes = this.playedNotes.filter((note) => note.correct || note.time !== time);
+      this.playedNotes = this.playedNotes.filter((note) => note.correct || note.time !== pressTime);
     }
 
     if (!continuesChord) {
@@ -590,7 +600,7 @@ export class NoteManager {
       (n) =>
         this._noteMatchesLane(n, lane, octaveAgnostic, targetPitchClass) &&
         !n.resolved &&
-        Math.abs(n.time - currentTime) <= TIMING.GOOD,
+        Math.abs(n.time - currentTime) <= this._hitWindow(n.time, currentTime),
     );
   }
 
@@ -666,24 +676,23 @@ export class NoteManager {
     return null;
   }
 
-  private _tryNormalHit(
+  private _findNormalHit(
     currentTime: number,
     lane: number,
     octaveAgnostic = false,
-    pressOffsetMs: number | null = null,
-  ): HitResult | null {
+  ): { note: SongNote; diff: number; isEarlyHit: boolean } | null {
     let bestNote: SongNote | null = null;
     let bestDiff = Infinity;
     let isEarlyHit = false;
     const targetPitchClass = octaveAgnostic ? pitchClassForLane(lane) : '';
 
     for (const note of this.activeNotes) {
-      if (note.hit || note.missed || note.holding || note.failing) continue;
+      if (note.hit || note.missed || note.holding || note.failing || note.resolved) continue;
       if (!this._noteMatchesLane(note, lane, octaveAgnostic, targetPitchClass)) continue;
       if (this._isAutoPlayNote(note)) continue;
       const diff = Math.abs(note.time - currentTime);
       const isEarly = currentTime < note.time;
-      const maxWindow = isEarly ? TIMING.GOOD + EARLY_HIT_WINDOW : TIMING.GOOD;
+      const maxWindow = this._hitWindow(note.time, currentTime);
       if (diff < bestDiff && diff <= maxWindow) {
         bestDiff = diff;
         bestNote = note;
@@ -691,8 +700,19 @@ export class NoteManager {
       }
     }
 
-    if (!bestNote) return null;
+    return bestNote ? { note: bestNote, diff: bestDiff, isEarlyHit } : null;
+  }
 
+  private _tryNormalHit(
+    currentTime: number,
+    lane: number,
+    octaveAgnostic = false,
+    pressOffsetMs: number | null = null,
+  ): HitResult | null {
+    const hit = this._findNormalHit(currentTime, lane, octaveAgnostic);
+    if (hit === null) return null;
+
+    const { note: bestNote, diff: bestDiff, isEarlyHit } = hit;
     const grade = isEarlyHit ? NoteGrade.GOOD : gradeFromDiff(bestDiff);
     if (isEarlyHit) bestNote.earlyMultiplier = EARLY_PENALTY_RATIO;
 
@@ -781,6 +801,10 @@ export class NoteManager {
     return octaveAgnostic ? note.pitchClass === targetPitchClass : note.lane === lane;
   }
 
+  private _hitWindow(noteTime: number, currentTime: number): number {
+    return currentTime < noteTime ? TIMING.GOOD + EARLY_HIT_WINDOW : TIMING.GOOD;
+  }
+
   private _hasPlayableNote(
     currentTime: number,
     lane: number,
@@ -796,7 +820,7 @@ export class NoteManager {
         !n.failing &&
         !n.resolved &&
         !this._isAutoPlayNote(n) &&
-        Math.abs(n.time - currentTime) <= TIMING.GOOD,
+        Math.abs(n.time - currentTime) <= this._hitWindow(n.time, currentTime),
     );
   }
 
@@ -805,6 +829,28 @@ export class NoteManager {
       if (pitchClassForLane(chordLane) === targetPitchClass) return true;
     }
     return false;
+  }
+
+  private _findLearningChordNote(
+    currentTime: number,
+    lane: number,
+    octaveAgnostic: boolean,
+  ): SongNote | null {
+    const targetPitchClass = octaveAgnostic ? pitchClassForLane(lane) : '';
+    let claimed: SongNote | null = null;
+
+    for (const note of this.activeNotes) {
+      if (note.hit || note.missed || note.holding || note.failing || note.resolved) continue;
+      if (note.time !== this._learningAnchor) continue;
+      if (!this._isPlayerNote(note)) continue;
+      if (!this._noteMatchesLane(note, lane, octaveAgnostic, targetPitchClass)) continue;
+      if (Math.abs(note.time - currentTime) > this._hitWindow(note.time, currentTime)) continue;
+
+      if (!this._learningChordPresses.has(note)) return note;
+      claimed ??= note;
+    }
+
+    return claimed;
   }
 
   getEarliestWaitTime(rawTime: number, loopEndCutoff: number | null = null): number | null {
@@ -864,7 +910,12 @@ export class NoteManager {
   ): LearningHitOutcome {
     const recoverResult = this._tryRecoverFailingNote(currentTime, lane, octaveAgnostic);
     if (recoverResult) {
-      return { results: [recoverResult], wrong: false, accepted: true };
+      return {
+        results: [recoverResult],
+        wrong: false,
+        accepted: true,
+        matchedNote: recoverResult.note,
+      };
     }
 
     const targetPitchClass = octaveAgnostic ? pitchClassForLane(lane) : '';
@@ -883,9 +934,14 @@ export class NoteManager {
     }
     if (this._learningAnchor === null) {
       // Unreachable: hasPlayableNote already confirmed a note exists within
-      // TIMING.GOOD, so _tryNormalHit will always find it.
+      // the hit window, so _tryNormalHit will always find it.
       const result = this._tryNormalHit(currentTime, lane, octaveAgnostic, pressOffsetMs);
-      return { results: result ? [result] : [], wrong: false, accepted: result !== null };
+      return {
+        results: result ? [result] : [],
+        wrong: false,
+        accepted: result !== null,
+        matchedNote: result?.note,
+      };
     }
     const inChord = octaveAgnostic
       ? this._learningChordLanesHasPitchClass(targetPitchClass)
@@ -905,32 +961,41 @@ export class NoteManager {
       this._learningChordPresses.clear();
     }
 
+    const chordNote = this._findLearningChordNote(currentTime, lane, octaveAgnostic);
+    if (chordNote === null) {
+      if (!this._isAutoPlayLane(lane, octaveAgnostic)) {
+        this.scoring.recordWrongPress();
+        return { results: [], wrong: true, accepted: false };
+      }
+      return { results: [], wrong: false, accepted: false };
+    }
+
     if (this._learningChordPresses.size === 0) {
       this._learningChordFirstPressRealTime = realTime;
     }
 
-    this._learningChordPresses.add(lane);
+    this._learningChordPresses.set(chordNote, lane);
 
     if (this._learningChordPresses.size < this._learningChordLanes.size) {
-      const matchedNote = this.activeNotes.find(
-        (note) =>
-          this._noteMatchesLane(note, lane, octaveAgnostic, targetPitchClass) &&
-          !note.resolved &&
-          this._isPlayerNote(note) &&
-          Math.abs(note.time - currentTime) <= TIMING.GOOD,
-      );
-      return { results: [], wrong: false, accepted: true, matchedNote };
+      return { results: [], wrong: false, accepted: true, matchedNote: chordNote };
     }
 
     const results: HitResult[] = [];
-    for (const pressedLane of this._learningChordPresses) {
+    let matchedNote: SongNote | undefined;
+    for (const [targetNote, pressedLane] of this._learningChordPresses) {
       const r = this.checkHit(currentTime, pressedLane, octaveAgnostic, pressOffsetMs);
-      if (r) results.push(r);
+      if (r) {
+        results.push(r);
+        if (targetNote === chordNote) matchedNote = r.note;
+      }
     }
     this._learningChordPresses.clear();
     this._learningAnchor = null;
     this._learningChordLanes.clear();
-    return { results, wrong: false, accepted: true };
+    if (!matchedNote) {
+      return { results, wrong: false, accepted: false };
+    }
+    return { results, wrong: false, accepted: true, matchedNote };
   }
 
   getSongDuration(): number {
