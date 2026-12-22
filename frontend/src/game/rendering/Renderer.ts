@@ -493,7 +493,7 @@ export class Renderer {
     this.piano.flashWrongKey(lane, performance.now());
   }
 
-  notePixelPosition(note: SongNote): { x: number; y: number } | null {
+  notePixelPosition(note: SongNote | PlayedNote): { x: number; y: number } | null {
     if (this.sheetBarW <= 0) return null;
     const { sheetBarX: barX, sheetBarW: barW, sheetViewStart: vs, sheetViewEnd: ve } = this;
     if (note.time < vs || note.time > ve) return null;
@@ -989,7 +989,7 @@ export class Renderer {
     ctx.globalAlpha = 1;
   }
 
-  private _findFirstIndex(notes: SongNote[], time: number): number {
+  private _findFirstIndex(notes: readonly SongNote[], time: number): number {
     let lo = 0;
     let hi = notes.length;
     while (lo < hi) {
@@ -1264,7 +1264,7 @@ export class Renderer {
     const notesByClef = groupNotesByClef([...trebleNotes, ...bassNotes], this._staffAssignment());
     this._drawSheetNotes(notesByClef.treble, trebleTop, L);
     this._drawSheetNotes(notesByClef.bass, bassTop, L);
-    this._drawPlayedNotes(playedNotes, trebleTop, bassTop, L);
+    this._drawPlayedNotes(playedNotes, trebleNotes, bassNotes, trebleTop, bassTop, L);
     this._drawPlaybackCursor(L, currentTime, viewWindow);
     this._drawLoopRegion(L, loop, trebleNotes, bassNotes, selectedLoop);
 
@@ -1716,12 +1716,13 @@ export class Renderer {
     },
     staffTop: number,
     L: SheetLayout,
+    decorationOverride?: SheetNoteDecoration,
   ): void {
     const { ctx, barX, barW, viewStart, viewEnd, staffLineSpacing, scale } = L;
     const position = sheetNotePosition(note, this._staffAssignment());
     if (position === undefined) return;
 
-    const decoration = this._sheetDecorations.get(note);
+    const decoration = decorationOverride ?? this._sheetDecorations.get(note);
     const x =
       barX + ((note.time - viewStart) / (viewEnd - viewStart)) * barW + (decoration?.x ?? 0);
     const y = staffTop + (8 - position) * (staffLineSpacing / 2);
@@ -1998,6 +1999,8 @@ export class Renderer {
 
   private _drawPlayedNotes(
     notes: readonly PlayedNote[],
+    trebleNotes: readonly SongNote[],
+    bassNotes: readonly SongNote[],
     trebleTop: number,
     bassTop: number,
     L: SheetLayout,
@@ -2012,6 +2015,14 @@ export class Renderer {
         continue;
       }
 
+      const source = this._sourceNoteForPlayed(note, trebleNotes, bassNotes);
+      const decoration = source ? this._sheetDecorations.get(source) : undefined;
+      if (decoration) {
+        this._sheetDecorations.set(note, decoration);
+      } else {
+        this._sheetDecorations.delete(note);
+      }
+
       this._drawSheetNote(
         {
           ...note,
@@ -2023,8 +2034,23 @@ export class Renderer {
         },
         staffTop,
         L,
+        decoration,
       );
     }
+  }
+
+  private _sourceNoteForPlayed(
+    note: PlayedNote,
+    trebleNotes: readonly SongNote[],
+    bassNotes: readonly SongNote[],
+  ): SongNote | undefined {
+    for (const list of [trebleNotes, bassNotes]) {
+      const start = this._findFirstIndex(list, note.time);
+      for (let i = start; i < list.length && list[i].time === note.time; i++) {
+        if (list[i].key === note.key) return list[i];
+      }
+    }
+    return undefined;
   }
 
   private _drawWrongPlayedNote(note: PlayedNote, staffTop: number, L: SheetLayout): void {

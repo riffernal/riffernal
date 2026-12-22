@@ -798,14 +798,16 @@ export class Game {
     if (this.renderer.standardNotation) {
       this._cancelScheduledNotes(outcome.results, activeNote);
     }
-    const matchedNote = outcome.matchedNote ?? outcome.results[0]?.note;
+    const matchedNote = outcome.matchedNote;
     this.noteManager.recordPlayedNote(
-      noteName,
-      this.currentTime,
+      matchedNote?.key ?? noteName,
+      matchedNote?.time ?? this.currentTime,
       outcome.correct,
       performance.now(),
       matchedNote?.duration,
       matchedNote?.keySignature,
+      this.currentTime,
+      matchedNote,
     );
     this._spawnPerfectParticles(outcome.results);
     this._triggerGrind(outcome.results);
@@ -872,7 +874,7 @@ export class Game {
     ) {
       this.scoreDisplay?.showFeedback('Wrong', getFeedbackColors().MISS);
     }
-    return { results: r ? [r] : [], correct: r !== null };
+    return { results: r ? [r] : [], correct: r !== null, matchedNote: r?.note };
   }
 
   private _spawnPerfectParticles(results: HitResult[]): void {
